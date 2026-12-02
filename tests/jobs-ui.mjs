@@ -59,6 +59,10 @@ export async function checkJobsWorkspace(page, base) {
           name: "Completed.resource." + i,
           state: "uploading",
           progress: 1,
+          dlspeed: 0,
+          upspeed: 524288,
+          size: 1073741824,
+          amount_left: 0,
         },
       }),
     ),
@@ -103,6 +107,9 @@ export async function checkJobsWorkspace(page, base) {
   await page.locator('[data-job-filter="completed"]').click();
   assert.equal(await page.locator("#jobs tr").count(), 5);
   assert.equal(await page.locator("#jobs-next").isDisabled(), true);
+  // Seeding jobs display upload speed & total size rather than 0 B remaining.
+  assert.match(await page.locator("#jobs").textContent(), /↑ 512\.00 KiB\/s/);
+  assert.match(await page.locator("#jobs").textContent(), /共 1\.00 GiB/);
   await page.locator('[data-job-filter="attention"]').click();
   assert.equal(await page.locator("#jobs tr").count(), 6);
   await page.locator('[data-job-id="ui-failed"] button').click();
@@ -203,6 +210,7 @@ export async function checkJobsWorkspace(page, base) {
   await checkDarkSurfaces(page, [
     "#settings-form input",
     "#settings-panel .card",
+    ".service-card",
   ]);
   await page
     .locator('#settings-form [name="download_tag"]')
