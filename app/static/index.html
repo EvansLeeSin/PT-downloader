@@ -126,7 +126,10 @@
                 autocomplete="off"
               /><kbd title="按 / 或 Ctrl+K 聚焦搜索">/</kbd>
             </div>
-            <select name="mode" aria-label="搜索范围">
+            <select name="site" aria-label="搜索站点">
+              <option value="mteam">M-Team</option>
+              <option value="pttime">PTTime</option></select
+            ><select name="mode" aria-label="搜索范围">
               <option value="normal">综合</option>
               <option value="adult">成人</option></select
             ><label class="check free-toggle"
@@ -134,7 +137,7 @@
             ><button type="submit">搜索</button>
           </form>
           <p class="muted search-hint">
-            综合与成人分区分别检索。站点优惠可能变化，提交前请核对。
+            每次检索一个站点，综合与成人分区分别检索。站点优惠可能变化，提交前请核对。
           </p>
           <p id="search-feedback" class="muted" role="status" hidden></p>
           <div class="table-wrap">
@@ -303,6 +306,33 @@
                 /></label>
               </fieldset>
               <fieldset class="form-group">
+                <legend>PTTime</legend>
+                <label
+                  >网页地址<input name="pttime_url" type="url" required
+                /></label>
+                <label
+                  >Cookie<input
+                    name="pttime_cookie"
+                    type="password"
+                    autocomplete="new-password"
+                    placeholder="登录后从浏览器开发者工具复制"
+                /></label>
+                <label
+                  >Passkey<input
+                    name="pttime_passkey"
+                    type="password"
+                    autocomplete="new-password"
+                    maxlength="64"
+                /></label>
+                <label
+                  >User-Agent（可选）<input
+                    name="pttime_user_agent"
+                    maxlength="500"
+                    autocomplete="off"
+                    placeholder="建议填复制 Cookie 时所用浏览器的 UA"
+                /></label>
+              </fieldset>
+              <fieldset class="form-group">
                 <legend>qBittorrent</legend>
                 <label
                   >WebUI 地址<input
@@ -332,6 +362,8 @@
                 <button type="submit">保存连接设置</button
                 ><button type="button" id="test-mteam" class="secondary">
                   测试已保存的 M-Team</button
+                ><button type="button" id="test-pttime" class="secondary">
+                  测试已保存的 PTTime</button
                 ><button type="button" id="test-qb" class="secondary">
                   测试已保存的 qBittorrent
                 </button>

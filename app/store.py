@@ -13,6 +13,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from app.errors import AppError
 from app.models import DownloadCreate, Location, Settings, SettingsUpdate
 
+SECRET_FIELDS = ("site_api_key", "qb_password", "pttime_cookie", "pttime_passkey")
+
 
 def token_digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
@@ -120,7 +122,7 @@ class Store:
                 raise AppError("JOBS_ACTIVE", "有待提交的下载任务，请稍后再修改连接配置", 409)
             settings = self._settings(con)
             values = update.model_dump()
-            for field in ("site_api_key", "qb_password"):
+            for field in SECRET_FIELDS:
                 if values[field] is None:
                     values[field] = getattr(settings, field)
             validated = Settings.model_validate(values)
@@ -211,8 +213,13 @@ class Store:
                     )
                 return dict(previous)
             config = self._settings(con)
-            if not config.site_api_key or not config.qb_url:
+            site = request.torrent_id.split(":", 1)[0]
+            if site == "pttime" and not config.pttime_passkey:
+                raise AppError("NOT_CONFIGURED", "请先配置 PTTime passkey 和 qBittorrent 地址", 409)
+            if site == "mteam" and not config.site_api_key:
                 raise AppError("NOT_CONFIGURED", "请先配置 M-Team API Key 和 qBittorrent 地址", 409)
+            if not config.qb_url:
+                raise AppError("NOT_CONFIGURED", "请先配置 qBittorrent 地址", 409)
             locations = json.loads(
                 con.execute("SELECT value FROM config WHERE key='locations'").fetchone()[0]
             )

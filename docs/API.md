@@ -24,14 +24,16 @@ Authorization: Bearer mtd_...
 ## 1. 检索
 
 ```http
-GET /torrents/search?keyword=流浪地球&mode=normal&page=1&page_size=20&free_only=false
+GET /torrents/search?keyword=流浪地球&site=mteam&mode=normal&page=1&page_size=20&free_only=false
 ```
 
-- `keyword`：必填，1–200 字符，支持标题、关键词或 `tt...` IMDb ID。也可按站内资源 ID 直接查找：`mteam:123456`、`#123456` 或详情页链接 `https://站点/detail/123456`，此时返回仅含该资源的一条结果，忽略 `mode`、`categories`、`free_only`，`page` 大于 1 时为空列表；ID 不存在或无权查看时返回 404 `TORRENT_LOOKUP_FAILED`。纯数字（如 `1917`）仍按标题关键词搜索。
-- `mode`：`normal`（综合，默认）或 `adult`（成人），直接传给 M-Team 搜索接口。两区分别检索，综合不等于包含成人区的“全站”；切换分区时建议将 `page` 重置为 1。缓存按分区隔离。
+- `site`：`mteam`（默认）或 `pttime`，每次只检索一个站点，缓存按站点隔离。PTTime 每页固定 50 条，忽略 `page_size`（响应中的 `page_size` 为 50）。
+
+- `keyword`：必填，1–200 字符，支持标题、关键词或 `tt...` IMDb ID。也可按站内资源 ID 直接查找：`#123456`（使用 `site` 指定的站点）、`mteam:123456` / `pttime:123456`，或详情页链接 `https://站点/detail/123456`（M-Team）、`https://www.pttime.org/details.php?id=123456`（PTTime）——带前缀的 ID 与链接会自动定位站点，忽略 `site`；此时返回仅含该资源的一条结果，忽略 `mode`、`categories`、`free_only`，`page` 大于 1 时为空列表；ID 不存在或无权查看时返回 404 `TORRENT_LOOKUP_FAILED`。纯数字（如 `1917`）仍按标题关键词搜索。
+- `mode`：`normal`（综合，默认）或 `adult`（成人），M-Team 传给搜索接口，PTTime 对应 `torrents.php` / `adults.php`（9kg）。两区分别检索，综合不等于包含成人区的“全站”；切换分区时建议将 `page` 重置为 1。缓存按分区隔离。
 - `page`：从 1 开始，最多 10000。
 - `page_size`：1–100，默认 20。
-- `categories`：可重复传 M-Team 站点分类 ID，例如 `&categories=401&categories=419`。不是 qBittorrent 分类；应与所选 `mode` 分区匹配，成人区检索示例：`/torrents/search?keyword=资源名&mode=adult`。
+- `categories`：可重复传所选站点的分类 ID，例如 `&categories=401&categories=419`；PTTime 分类为 `401`–`450` 等数字，必须是纯数字。不是 qBittorrent 分类；应与所选 `mode` 分区匹配，成人区检索示例：`/torrents/search?keyword=资源名&mode=adult`。
 - `free_only`：请求站点免费筛选，不构成对实际下载计费的保证。
 
 ```json
@@ -69,6 +71,7 @@ GET /torrents/search?keyword=流浪地球&mode=normal&page=1&page_size=20&free_o
 
 ```http
 GET /torrents/mteam:123456
+GET /torrents/pttime:131933
 ```
 
 返回一个与搜索项同结构的资源。需要重新核对优惠时可使用此接口；它不能保证从查询到下载之间优惠不再变化。不会为了查询详情就生成下载链接。
@@ -108,6 +111,8 @@ Content-Type: application/json
   "start_paused": false
 }
 ```
+
+`torrent_id` 取搜索结果中的 `id`，形如 `mteam:123456` 或 `pttime:131933`，按前缀选择站点；提交时需已配置对应站点的下载凭据（M-Team API Key / PTTime passkey），否则返回 409 `NOT_CONFIGURED`。
 
 `location_id` 可省略，使用创建任务当时的默认目录；目录选择与路径在入队时快照保存，之后改预设不会改变已入队任务。
 

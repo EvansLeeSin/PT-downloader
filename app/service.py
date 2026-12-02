@@ -3,10 +3,10 @@ import logging
 import threading
 import time
 
-from app.clients.mteam import MTeamClient, parse_resource_id
 from app.clients.qbittorrent import QbClient
+from app.clients.sites import parse_resource_id, site_client, site_of
 from app.errors import AppError
-from app.models import SearchMode, SearchResult
+from app.models import SearchMode, SearchResult, Site
 from app.store import Store, token_digest
 from app.torrent import identify_torrent
 
@@ -20,14 +20,27 @@ class SearchService:
         self.cache: dict[tuple, tuple[float, SearchResult]] = {}
         self.last_call = 0.0
 
-    def search(self, keyword, page, page_size, categories, free_only, mode: SearchMode = "normal"):
+    def search(
+        self,
+        keyword,
+        page,
+        page_size,
+        categories,
+        free_only,
+        mode: SearchMode = "normal",
+        site: Site = "mteam",
+    ):
         config = self.store.settings()
-        torrent_id = parse_resource_id(keyword)
-        if torrent_id:
+        explicit = parse_resource_id(keyword, site)
+        torrent_id = None
+        if explicit:
             # Explicit ID lookup: filters/mode do not apply, so normalize the cache key.
+            # A pasted link or prefixed ID names its own site.
+            site, torrent_id = explicit
             keyword, categories, free_only, mode = "id:" + torrent_id, [], False, "normal"
         key = (
             token_digest(config.model_dump_json()),
+            site,
             keyword,
             page,
             page_size,
@@ -43,7 +56,7 @@ class SearchService:
             if now - self.last_call < 1:
                 raise AppError("SEARCH_RATE_LIMITED", "搜索过于频繁，请至少间隔 1 秒", 429)
             self.last_call = now
-            client = MTeamClient(config)
+            client = site_client(site, config)
             if torrent_id:
                 result = client.lookup(torrent_id, page, page_size)
             else:
@@ -87,7 +100,7 @@ class DownloadWorker:
         submission_started = False
         try:
             config = self.store.settings()
-            content = MTeamClient(config).download(job["torrent_id"])
+            content = site_client(site_of(job["torrent_id"]), config).download(job["torrent_id"])
             identity = identify_torrent(content)
             hashes = set(identity.hashes)
             self.store.update_job(job["id"], expected_hashes=json.dumps(sorted(hashes)))

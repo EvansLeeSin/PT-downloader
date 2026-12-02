@@ -77,7 +77,7 @@ def worker_mocks(configured, monkeypatch, torrent_bytes, torrent_hash):
         "progress": 0.25,
     }
     qb.find.side_effect = [None, found]
-    monkeypatch.setattr("app.service.MTeamClient", lambda config: site)
+    monkeypatch.setattr("app.service.site_client", lambda name, config: site)
     monkeypatch.setattr("app.service.QbClient", lambda config: qb)
     monkeypatch.setattr("app.main.QbClient", lambda config: qb)
     return site, qb, found

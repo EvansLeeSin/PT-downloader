@@ -87,7 +87,7 @@ class SmokeQb:
         return "Ok."
 
 
-main.MTeamClient = service.MTeamClient = SmokeSite
+main.site_client = service.site_client = lambda name, config: SmokeSite(config)
 main.QbClient = service.QbClient = SmokeQb
 app = main.create_app(
     data_dir=Path(tempfile.mkdtemp(prefix="mteam-smoke-")), admin_password=PASSWORD

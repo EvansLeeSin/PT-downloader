@@ -24,11 +24,12 @@ from app.auth import (
     require_admin,
     require_scope,
 )
-from app.clients.mteam import MTeamClient
 from app.clients.qbittorrent import QbClient
+from app.clients.sites import SITE_NAMES, site_client, site_of
 from app.errors import AppError
 from app.middleware import RequestBodyLimit
 from app.models import (
+    RESOURCE_ID_PATTERN,
     DownloadCreate,
     DownloadDetail,
     DownloadJob,
@@ -40,11 +41,12 @@ from app.models import (
     SearchMode,
     SearchResult,
     SettingsUpdate,
+    Site,
     TokenCreate,
     Torrent,
 )
 from app.service import DownloadWorker, SearchService, public_download_status, public_job
-from app.store import Store
+from app.store import SECRET_FIELDS, Store
 
 STATIC = Path(__file__).parent / "static"
 
@@ -94,7 +96,7 @@ def create_app(data_dir: Path | None = None, admin_password: str | None = None, 
         title="M-Team Downloader",
         version="0.1.0",
         lifespan=lifespan,
-        description="M-Team 资源搜索与单个 qBittorrent 下载控制。AI 使用带最小权限的 Bearer Token。",
+        description="M-Team / PTTime 资源搜索与单个 qBittorrent 下载控制。AI 使用带最小权限的 Bearer Token。",
         redoc_url=None,
         responses={
             status: {"model": ErrorResponse}
@@ -198,10 +200,9 @@ def create_app(data_dir: Path | None = None, admin_password: str | None = None, 
         return {"authenticated": False}
 
     def settings_view(config):
-        result = config.model_dump(exclude={"site_api_key", "qb_password"})
+        result = config.model_dump(exclude=set(SECRET_FIELDS))
         result.update(
-            site_api_key_configured=bool(config.site_api_key),
-            qb_password_configured=bool(config.qb_password),
+            {field + "_configured": bool(getattr(config, field)) for field in SECRET_FIELDS}
         )
         return result
 
@@ -225,8 +226,8 @@ def create_app(data_dir: Path | None = None, admin_password: str | None = None, 
     def test_connection(service: str, request: Request):
         request.app.state.limiter.check("connection-tests", 10)
         config = request.app.state.store.settings()
-        if service == "mteam":
-            return MTeamClient(config).test()
+        if service in SITE_NAMES:
+            return site_client(service, config).test()
         if service == "qbittorrent":
             client = QbClient(config)
             try:
@@ -293,12 +294,16 @@ def create_app(data_dir: Path | None = None, admin_password: str | None = None, 
         mode: Annotated[
             SearchMode, Query(description="搜索分区：normal 综合，adult 成人")
         ] = "normal",
+        site: Annotated[
+            Site,
+            Query(description="站点：mteam 或 pttime。PTTime 每页固定 50 条，忽略 page_size"),
+        ] = "mteam",
     ):
         keyword = keyword.strip()
         if not keyword:
             raise AppError("INVALID_KEYWORD", "搜索词不能为空", 422)
         return request.app.state.search.search(
-            keyword, page, page_size, categories or [], free_only, mode
+            keyword, page, page_size, categories or [], free_only, mode, site
         )
 
     @application.get(
@@ -308,11 +313,13 @@ def create_app(data_dir: Path | None = None, admin_password: str | None = None, 
         dependencies=[Depends(require_scope("search:read"))],
     )
     def detail(
-        resource_id: Annotated[str, PathParam(pattern=r"^mteam:[1-9][0-9]{0,19}$")],
+        resource_id: Annotated[str, PathParam(pattern=RESOURCE_ID_PATTERN)],
         request: Request,
     ):
         request.app.state.limiter.check("site-details", 20)
-        return MTeamClient(request.app.state.store.settings()).detail(resource_id)
+        return site_client(site_of(resource_id), request.app.state.store.settings()).detail(
+            resource_id
+        )
 
     @application.post(
         "/api/v1/downloads", response_model=DownloadJob, status_code=202, tags=["下载"]
