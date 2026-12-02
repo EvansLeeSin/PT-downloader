@@ -5,7 +5,11 @@ const uniqueId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
+const VALID_TABS = ["search", "jobs", "settings", "tokens"];
+const SITE_STORAGE_KEY = "mtd-site";
 let searchState = null;
+let lastSearchResult = null;
+let searchSort = { field: null, dir: "desc" };
 let page = 1;
 let selection = null;
 let noticeTimer;
@@ -18,16 +22,56 @@ let lastJobsUpdate = null;
 let tokenValue = "";
 let settingsRevision = 0;
 let sessionGeneration = 0;
+const configuredSites = { mteam: null, pttime: null };
+const secretConfigured = {
+  site_api_key: false,
+  pttime_cookie: false,
+  pttime_passkey: false,
+  qb_password: false,
+};
+const secretsToClear = new Set();
 const scopeNames = {
   "search:read": "搜索资源",
   "downloads:read": "目录与状态查询",
   "downloads:create": "添加下载",
   "downloads:delete": "删除提交记录",
 };
+const fieldLabels = {
+  site_url: "M-Team 网页地址",
+  site_api_url: "M-Team API 地址",
+  site_api_key: "M-Team API Key",
+  pttime_url: "PTTime 网页地址",
+  pttime_cookie: "PTTime Cookie",
+  pttime_passkey: "PTTime Passkey",
+  pttime_user_agent: "PTTime User-Agent",
+  qb_url: "qBittorrent WebUI 地址",
+  qb_username: "qBittorrent 用户名",
+  qb_password: "qBittorrent 密码",
+  download_tag: "下载标签",
+  path: "容器内路径",
+  name: "名称",
+  id: "目录 ID",
+  items: "目录预设",
+  scopes: "权限",
+  expires_in_days: "有效天数",
+  keyword: "搜索关键词",
+};
+const secretLabels = {
+  site_api_key: "API Key",
+  pttime_cookie: "Cookie",
+  pttime_passkey: "Passkey",
+  qb_password: "密码",
+};
+
+function settingsFingerprint() {
+  return JSON.stringify({
+    form: [...new FormData($("#settings-form"))],
+    clear: [...secretsToClear].sort(),
+  });
+}
 function settingsDirty() {
   return (
-    settingsSnapshot !== null &&
-    settingsSnapshot !== JSON.stringify([...new FormData($("#settings-form"))])
+    settingsSnapshot !== null && settingsSnapshot !== settingsFingerprint()
   );
 }
 function locationFingerprint() {
@@ -49,13 +93,77 @@ function updateDirty() {
   for (const id of ["#test-mteam", "#test-pttime", "#test-qb"])
     $(id).disabled = settingsDirty();
 }
-$("#settings-form").addEventListener("input", updateDirty);
+function updateLocationsDirty() {
+  $("#locations-dirty").hidden = !locationsDirty();
+  const rows = [...document.querySelectorAll(".location-row")];
+  for (const row of rows) {
+    const removeBtn = row.querySelector(".location-remove");
+    if (removeBtn) {
+      removeBtn.disabled = rows.length <= 1;
+      removeBtn.title = rows.length <= 1 ? "至少保留一个保存目录" : "";
+    }
+  }
+}
+$("#settings-form").addEventListener("input", (event) => {
+  const name = event.target?.name;
+  if (name && secretsToClear.has(name) && event.target.value) {
+    secretsToClear.delete(name);
+    syncSecretControls();
+  }
+  updateDirty();
+});
+$("#locations-form").addEventListener("input", updateLocationsDirty);
+$("#locations-form").addEventListener("change", updateLocationsDirty);
 window.addEventListener("beforeunload", (event) => {
   if (settingsDirty() || locationsDirty()) {
     event.preventDefault();
     event.returnValue = "";
   }
 });
+
+// Custom accessible confirmation dialog replacing native window.confirm().
+let confirmResolve = null;
+let confirmReturnFocus = null;
+function finishConfirm(accepted) {
+  const dialog = $("#confirm-dialog");
+  if (dialog.open) dialog.close();
+  const resolve = confirmResolve;
+  const target = confirmReturnFocus;
+  confirmResolve = null;
+  confirmReturnFocus = null;
+  if (target && document.contains(target)) target.focus();
+  if (resolve) resolve(accepted);
+}
+function confirmAction({
+  title = "确认操作",
+  message,
+  confirmText = "确定",
+  cancelText = "取消",
+  danger = false,
+}) {
+  if (confirmResolve) finishConfirm(false);
+  confirmReturnFocus = document.activeElement;
+  $("#confirm-title").textContent = title;
+  $("#confirm-message").textContent = message;
+  const ok = $("#confirm-ok");
+  const cancel = $("#confirm-cancel");
+  ok.textContent = confirmText;
+  cancel.textContent = cancelText;
+  ok.classList.toggle("danger", danger);
+  const dialog = $("#confirm-dialog");
+  dialog.showModal();
+  (danger ? cancel : ok).focus();
+  return new Promise((resolve) => {
+    confirmResolve = resolve;
+  });
+}
+$("#confirm-ok").addEventListener("click", () => finishConfirm(true));
+$("#confirm-cancel").addEventListener("click", () => finishConfirm(false));
+$("#confirm-dialog").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  finishConfirm(false);
+});
+
 function technicalDetails(data) {
   const details = element("details");
   details.append(
@@ -64,12 +172,45 @@ function technicalDetails(data) {
   );
   return details;
 }
+function updateSiteOptions() {
+  const select = $("#search-form").elements.site;
+  if (!select) return;
+  for (const option of select.options) {
+    const base = siteNames[option.value] || option.value;
+    const configured = configuredSites[option.value];
+    option.textContent = configured === false ? `${base}（未配置）` : base;
+  }
+  let saved = null;
+  try {
+    saved = localStorage.getItem(SITE_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+  if (saved && Object.hasOwn(siteNames, saved)) {
+    select.value = saved;
+  } else if (
+    configuredSites.mteam === false &&
+    configuredSites.pttime === true
+  ) {
+    select.value = "pttime";
+  }
+}
+$("#search-form").elements.site.addEventListener("change", (event) => {
+  try {
+    localStorage.setItem(SITE_STORAGE_KEY, event.target.value);
+  } catch {
+    // Ignore storage errors.
+  }
+});
 async function loadSetupGuide() {
   const data = await api("/admin/settings");
   const mteam = Boolean(data.site_api_key_configured);
   const pttime = Boolean(
     data.pttime_cookie_configured && data.pttime_passkey_configured,
   );
+  configuredSites.mteam = mteam;
+  configuredSites.pttime = pttime;
+  updateSiteOptions();
   const site = mteam || pttime;
   const qb = Boolean(
     data.qb_url && data.qb_username && data.qb_password_configured,
@@ -133,16 +274,44 @@ $("#notice").addEventListener("focusout", (event) => {
     scheduleNotice();
 });
 $("#notice-close").addEventListener("click", hideNotice);
+
+function formatValidationError(errorBody, status) {
+  const base = errorBody?.message || `请求失败 (${status})`;
+  const fields = errorBody?.fields;
+  if (!Array.isArray(fields) || !fields.length) return base;
+  const details = fields.slice(0, 3).map((item) => {
+    const parts = String(item.field || "").split(".");
+    const leaf = parts.at(-1);
+    const label = fieldLabels[leaf] || (leaf && leaf !== "body" ? leaf : "");
+    const cleanMsg = String(item.message || "").replace(/^Value error,\s*/i, "");
+    return label ? `${label}：${cleanMsg}` : cleanMsg;
+  });
+  return `${base}：${details.join("；")}`;
+}
 async function api(path, options = {}) {
   const response = await fetch("/api/v1" + path, {
     credentials: "same-origin",
     ...options,
     headers: { "Content-Type": "application/json", ...options.headers },
   });
-  const data = response.status === 204 ? null : await response.json();
+  let data = null;
+  if (response.status !== 204) {
+    const raw = await response.text();
+    if (raw) {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        if (!response.ok) {
+          if (response.status === 401) showLogin();
+          throw new Error(`服务响应异常 (${response.status})`);
+        }
+        throw new Error("服务返回了无法解析的数据");
+      }
+    }
+  }
   if (!response.ok) {
     if (response.status === 401) showLogin();
-    throw new Error(data?.error?.message || `请求失败 (${response.status})`);
+    throw new Error(formatValidationError(data?.error, response.status));
   }
   return data;
 }
@@ -154,6 +323,8 @@ function showLogin() {
   jobsPage = 1;
   jobsFilter = "all";
   lastJobsUpdate = null;
+  secretsToClear.clear();
+  if (confirmResolve) finishConfirm(false);
   closeJobDetail(false);
   for (const service of Object.keys(connectionTests))
     connectionTests[service] = null;
@@ -185,11 +356,15 @@ function button(text, action, className = "secondary") {
 }
 async function busy(node, action) {
   node.disabled = true;
+  node.classList.add("is-loading");
+  node.setAttribute("aria-busy", "true");
   try {
     await action();
   } catch (err) {
     notice(err.message, true);
   } finally {
+    node.classList.remove("is-loading");
+    node.removeAttribute("aria-busy");
     node.disabled = false;
   }
 }
@@ -212,6 +387,20 @@ function size(bytes) {
 }
 function date(seconds) {
   return new Date(seconds * 1000).toLocaleString();
+}
+function relativeTime(value) {
+  const ms = Date.now() - new Date(value).getTime();
+  if (!Number.isFinite(ms)) return null;
+  if (ms < 60_000) return "刚刚";
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.round(ms / 3_600_000);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.round(ms / 86_400_000);
+  if (days < 30) return `${days} 天前`;
+  const months = Math.round(days / 30);
+  if (months < 12) return `${months} 个月前`;
+  return `${Math.round(days / 365)} 年前`;
 }
 // Seeders on a log-like scale: 0 → no signal, 200+ → full bars.
 function swarm(item) {
@@ -241,6 +430,19 @@ function remaining(value) {
   if (hours < 1) return `剩 ${Math.max(1, Math.round(ms / 60_000))} 分钟`;
   if (hours < 48) return `剩 ${Math.round(hours)} 小时`;
   return `剩 ${Math.round(hours / 24)} 天`;
+}
+function promoRank(promo) {
+  if (!promo) return 0;
+  const up = Number.isFinite(promo.upload_factor) ? promo.upload_factor : 1;
+  if (promo.type === "free") return 300 + up;
+  if (promo.type === "discount") {
+    const factor = Number.isFinite(promo.download_factor)
+      ? promo.download_factor
+      : 1;
+    return 200 + (1 - factor) * 100 + up;
+  }
+  if (promo.type === "normal") return 100 + up;
+  return 0;
 }
 function promoCell(promo) {
   const cell = element("td", undefined, "promo-cell");
@@ -274,16 +476,30 @@ function promoCell(promo) {
   }
   return cell;
 }
-async function tab(name) {
+function tabFromHash() {
+  const candidate = location.hash.replace(/^#/, "");
+  return VALID_TABS.includes(candidate) ? candidate : null;
+}
+async function tab(name, { syncHash = true } = {}) {
+  if (!VALID_TABS.includes(name)) name = "search";
   if (
     !$("#settings-panel").hidden &&
     name !== "settings" &&
     (settingsDirty() || locationsDirty())
   ) {
-    if (!confirm("连接或目录有未保存的修改，离开将放弃这些修改。继续？"))
+    const leave = await confirmAction({
+      title: "放弃未保存修改？",
+      message: "连接设置或保存目录有未保存的修改，离开将放弃这些修改。",
+      confirmText: "放弃并离开",
+      danger: true,
+    });
+    if (!leave) {
+      if (!syncHash) history.replaceState(null, "", "#settings");
       return;
+    }
     settingsSnapshot = null;
     locationsSnapshot = null;
+    secretsToClear.clear();
   }
   if (
     name === "settings" &&
@@ -301,6 +517,13 @@ async function tab(name) {
     if (active) node.setAttribute("aria-current", "page");
     else node.removeAttribute("aria-current");
   });
+  if (syncHash && location.hash !== "#" + name) {
+    try {
+      history.pushState(null, "", "#" + name);
+    } catch {
+      location.hash = name;
+    }
+  }
   if (name === "settings") await loadSettings();
   if (name === "jobs") await loadJobs();
   if (name === "tokens") await loadTokens();
@@ -312,6 +535,12 @@ document
       busy(node, () => tab(node.dataset.tab)),
     ),
   );
+window.addEventListener("popstate", () => {
+  if ($("#application").hidden) return;
+  const next = tabFromHash() || "search";
+  tab(next, { syncHash: false }).catch((err) => notice(err.message, true));
+});
+
 formAction("#login-form", async (form) => {
   await api("/auth/login", {
     method: "POST",
@@ -320,12 +549,20 @@ formAction("#login-form", async (form) => {
   form.reset();
   showApplication();
   await loadSetupGuide();
+  const initial = tabFromHash();
+  if (initial && initial !== "search")
+    await tab(initial, { syncHash: false });
 });
 $("#logout").addEventListener("click", () =>
   busy($("#logout"), async () => {
     if (
       (settingsDirty() || locationsDirty()) &&
-      !confirm("有未保存的修改，确定退出登录？")
+      !(await confirmAction({
+        title: "确定退出登录？",
+        message: "当前有未保存的修改，退出登录将丢失这些修改。",
+        confirmText: "退出登录",
+        danger: true,
+      }))
     )
       return;
     await api("/auth/logout", { method: "POST" });
@@ -335,6 +572,132 @@ $("#logout").addEventListener("click", () =>
     showLogin();
   }),
 );
+
+// Search field clear button
+const keywordInput = $("#search-form").elements.keyword;
+const searchClear = $("#search-clear");
+function syncSearchClear() {
+  searchClear.hidden = !keywordInput.value;
+}
+keywordInput.addEventListener("input", syncSearchClear);
+searchClear.addEventListener("click", () => {
+  keywordInput.value = "";
+  syncSearchClear();
+  keywordInput.focus();
+});
+
+// Page-level column sorting for search results
+function syncSortHeaders() {
+  document.querySelectorAll(".results-table th[aria-sort]").forEach((th) => {
+    const field = th.querySelector(".sort-btn")?.dataset.sort;
+    th.setAttribute(
+      "aria-sort",
+      searchSort.field === field
+        ? searchSort.dir === "asc"
+          ? "ascending"
+          : "descending"
+        : "none",
+    );
+  });
+}
+document.querySelectorAll(".sort-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const field = btn.dataset.sort;
+    if (searchSort.field !== field) {
+      searchSort = { field, dir: "desc" };
+    } else if (searchSort.dir === "desc") {
+      searchSort = { field, dir: "asc" };
+    } else {
+      searchSort = { field: null, dir: "desc" };
+    }
+    syncSortHeaders();
+    if (lastSearchResult) renderSearchResults(lastSearchResult);
+  });
+});
+
+function renderSearchResults(result) {
+  const items = [...result.items];
+  if (searchSort.field) {
+    const sign = searchSort.dir === "asc" ? 1 : -1;
+    items.sort((a, b) => {
+      if (searchSort.field === "size_bytes")
+        return sign * ((a.size_bytes || 0) - (b.size_bytes || 0));
+      if (searchSort.field === "seeders")
+        return (
+          sign * ((a.seeders || 0) - (b.seeders || 0)) ||
+          sign * ((a.leechers || 0) - (b.leechers || 0))
+        );
+      if (searchSort.field === "promotion")
+        return sign * (promoRank(a.promotion) - promoRank(b.promotion));
+      return 0;
+    });
+  }
+  $("#results").replaceChildren();
+  for (const item of items) {
+    const row = element("tr");
+    const title = element("td");
+    title.className = "resource-cell";
+    const link = element("a", item.title, "resource-title");
+    link.href = item.detail_url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    title.append(link);
+    if (item.description) {
+      const description = element(
+        "p",
+        item.description,
+        "muted resource-description",
+      );
+      description.title = item.description;
+      title.append(description);
+    }
+    const published = item.published_at ? relativeTime(item.published_at) : null;
+    if (item.category || published) {
+      const meta = element("p", undefined, "resource-meta");
+      if (item.category)
+        meta.append(element("span", item.category, "resource-category"));
+      if (published) {
+        const time = element("span", `发布于 ${published}`, "num");
+        time.title = new Date(item.published_at).toLocaleString();
+        meta.append(time);
+      }
+      title.append(meta);
+    }
+    if (item.labels.length) {
+      const tags = element("p", undefined, "tags");
+      for (const label of item.labels)
+        tags.append(element("span", label, "tag"));
+      title.append(tags);
+    }
+    const action = element("td", undefined, "row-action");
+    const get = button("下载", () => openDownload(item), "primary");
+    get.setAttribute("aria-label", `下载 ${item.title}`);
+    action.append(get);
+    const seeds = element("td");
+    seeds.append(swarm(item));
+    row.append(
+      title,
+      element("td", size(item.size_bytes), "num size-cell"),
+      seeds,
+      promoCell(item.promotion),
+      action,
+    );
+    $("#results").append(row);
+  }
+  if (!items.length) {
+    const row = element("tr");
+    const cell = element(
+      "td",
+      "未找到资源。试试更短的关键词、切换站点或综合 / 成人分区，或取消免费筛选。",
+      "muted empty-state",
+    );
+    cell.colSpan = 5;
+    row.append(cell);
+    $("#results").append(row);
+  }
+  labelCells($("#results"));
+}
+
 formAction("#search-form", async (form) => {
   if (searchLoading) return;
   const criteria = {
@@ -367,59 +730,9 @@ async function search(targetPage = page, criteria = searchState) {
     const result = await api("/torrents/search?" + params);
     page = result.page;
     searchState = criteria;
-    $("#results").replaceChildren();
-    for (const item of result.items) {
-      const row = element("tr");
-      const title = element("td");
-      title.className = "resource-cell";
-      const link = element("a", item.title, "resource-title");
-      link.href = item.detail_url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      title.append(link);
-      if (item.description) {
-        const description = element(
-          "p",
-          item.description,
-          "muted resource-description",
-        );
-        description.title = item.description;
-        title.append(description);
-      }
-      if (item.labels.length) {
-        const tags = element("p", undefined, "tags");
-        for (const label of item.labels)
-          tags.append(element("span", label, "tag"));
-        title.append(tags);
-      }
-      const action = element("td", undefined, "row-action");
-      const get = button("下载", () => openDownload(item), "primary");
-      get.setAttribute("aria-label", `下载 ${item.title}`);
-      action.append(get);
-      const seeds = element("td");
-      seeds.append(swarm(item));
-      row.append(
-        title,
-        element("td", size(item.size_bytes), "num size-cell"),
-        seeds,
-        promoCell(item.promotion),
-        action,
-      );
-      $("#results").append(row);
-    }
-    if (!result.items.length) {
-      const row = element("tr");
-      const cell = element(
-        "td",
-        "未找到资源。试试更短的关键词、切换站点或综合 / 成人分区，或取消免费筛选。",
-        "muted empty-state",
-      );
-      cell.colSpan = 5;
-      row.append(cell);
-      $("#results").append(row);
-    }
+    lastSearchResult = result;
+    renderSearchResults(result);
     feedback.textContent = `“${searchState.keyword}” · ${siteNames[searchState.site] || searchState.site} · ${searchState.mode === "adult" ? "成人" : "综合"}${searchState.free_only ? " · 免费筛选" : ""} · 本页 ${result.items.length} 条${Number.isFinite(result.total) ? ` / 共 ${result.total} 条` : ""}`;
-    labelCells($("#results"));
     $("#page-label").textContent = `第 ${result.page} 页`;
     $("#prev-page").disabled = result.page <= 1;
     $("#next-page").disabled = !result.has_more;
@@ -526,7 +839,8 @@ function loadJobs() {
 function downloadProgress(job) {
   const cell = element("td", undefined, "download-progress");
   const live = job.download_status;
-  cell.dataset.phase = progressPhase(live);
+  const phase = progressPhase(live);
+  cell.dataset.phase = phase;
   if (!live) {
     cell.append(element("span", job.live_error ? "进度暂不可用" : "—"));
     if (job.live_error)
@@ -570,12 +884,26 @@ function downloadProgress(job) {
     cell.append(bar);
   }
   const summary = [];
-  if (Number.isFinite(live.dlspeed)) summary.push(size(live.dlspeed) + "/s");
-  if (Number.isFinite(live.amount_left))
-    summary.push("剩余 " + size(live.amount_left));
+  if (phase === "seed") {
+    if (Number.isFinite(live.upspeed))
+      summary.push("↑ " + size(live.upspeed) + "/s");
+    if (Number.isFinite(live.size)) summary.push("共 " + size(live.size));
+  } else {
+    if (Number.isFinite(live.dlspeed))
+      summary.push("↓ " + size(live.dlspeed) + "/s");
+    if (Number.isFinite(live.amount_left)) {
+      const leftText =
+        Number.isFinite(live.size) && live.size > 0
+          ? `剩余 ${size(live.amount_left)} / ${size(live.size)}`
+          : `剩余 ${size(live.amount_left)}`;
+      summary.push(leftText);
+    } else if (Number.isFinite(live.size)) {
+      summary.push("共 " + size(live.size));
+    }
+  }
   if (summary.length)
     cell.append(element("p", summary.join(" · "), "muted num"));
-  const finish = completionEstimate(live.eta);
+  const finish = phase === "seed" ? "" : completionEstimate(live.eta);
   if (finish) cell.append(element("p", finish, "muted num eta"));
   return cell;
 }
@@ -731,6 +1059,11 @@ async function fetchJobs() {
       if (index >= 0) jobsPage = Math.floor(index / JOB_PAGE_SIZE) + 1;
     }
     renderJobs();
+    // Keep an already-open detail drawer synchronized with live polling data.
+    if (selectedJobId && !$("#job-detail").hidden && !$("#job-detail").hasAttribute("aria-busy")) {
+      const updated = data.items.find((job) => job.id === selectedJobId);
+      if (updated) renderJobDetail(updated, { preserveOpenDetails: true });
+    }
     return true;
   } catch (err) {
     refresh.classList.add("error-text");
@@ -843,6 +1176,19 @@ function renderJobs() {
     });
   }
 }
+// Allow clicking anywhere on a job row to inspect or toggle its detail drawer.
+$("#jobs").addEventListener("click", (event) => {
+  if (event.target.closest("button, a, input, label, summary, details")) return;
+  if (window.getSelection()?.toString()) return;
+  const row = event.target.closest("tr[data-job-id]");
+  if (!row) return;
+  const id = row.dataset.jobId;
+  if (selectedJobId === id && !mobileDrawer.matches) {
+    closeJobDetail(false);
+    return;
+  }
+  openJobDetail(id, false).catch((err) => notice(err.message, true));
+});
 function syncDrawerLayout() {
   const box = $("#job-detail");
   const dialog = $("#job-mobile-dialog");
@@ -880,7 +1226,8 @@ document.addEventListener("keydown", (event) => {
     event.key === "Escape" &&
     selectedJobId &&
     !mobileDrawer.matches &&
-    !$("#download-dialog").open
+    !$("#download-dialog").open &&
+    !$("#confirm-dialog").open
   )
     closeJobDetail();
 });
@@ -928,8 +1275,11 @@ async function openJobDetail(id, focus = true) {
     if (version === drawerRequest) box.removeAttribute("aria-busy");
   }
 }
-function renderJobDetail(job) {
+function renderJobDetail(job, { preserveOpenDetails = false } = {}) {
   const box = $("#job-detail");
+  const wasDetailsOpen =
+    preserveOpenDetails && Boolean(box.querySelector("details")?.open);
+  const prevScrollTop = preserveOpenDetails ? box.scrollTop : 0;
   box.replaceChildren(
     drawerHeader(),
     element(
@@ -1028,11 +1378,13 @@ function renderJobDetail(job) {
       `${statusNames[job.submission_status]} · 记录更新于 ${date(job.updated_at)}`,
     ),
   );
+  const tech = technicalDetails(job);
+  if (wasDetailsOpen) tech.open = true;
   box.append(
     element("h3", "处理记录"),
     timeline,
     element("p", "仅显示已记录的状态；详情为本次查询结果。", "muted"),
-    technicalDetails(job),
+    tech,
   );
   const remove = button(
     "删除提交记录",
@@ -1045,43 +1397,55 @@ function renderJobDetail(job) {
     remove,
     element("p", "仅删除记录，不影响下载器任务或文件。", "muted"),
   );
+  if (preserveOpenDetails) box.scrollTop = prevScrollTop;
 }
 async function deleteJobRecord(job) {
-  if (
-    !confirm(
+  const accepted = await confirmAction({
+    title: "删除提交记录",
+    message:
       (job.submission_status === "uncertain"
         ? "该任务结果待确认，请先核对下载器。\n"
         : "") +
-        "仅删除本应用的提交记录，不会删除 qBittorrent 任务或文件。确定删除？",
-    )
-  )
-    return;
+      "仅删除本应用的提交记录，不会删除 qBittorrent 任务或文件。确定删除？",
+    confirmText: "删除记录",
+    danger: true,
+  });
+  if (!accepted) return;
   await api("/downloads/" + encodeURIComponent(job.id), { method: "DELETE" });
   if (selectedJobId === job.id) closeJobDetail();
   if (jobsLoading) await jobsLoading;
   await loadJobs();
   notice("提交记录已删除，下载器任务和文件不受影响");
 }
+function serviceStatusLabel(test) {
+  return !test
+    ? "未测试"
+    : test.state === "stale"
+      ? "配置已修改，需重测"
+      : test.state === "testing"
+        ? "正在测试…"
+        : test.state === "success"
+          ? "上次测试成功"
+          : "上次测试失败";
+}
 function renderServiceStatus() {
   $("#service-status").replaceChildren();
   for (const [service, name] of Object.entries(serviceNames)) {
     const test = connectionTests[service];
-    const label = !test
-      ? "未测试"
-      : test.state === "stale"
-        ? "配置已修改，需重测"
-        : test.state === "testing"
-          ? "正在测试…"
-          : test.state === "success"
-            ? "上次测试成功"
-            : "上次测试失败";
+    const label = serviceStatusLabel(test);
+    const stateClass = `service-${test?.state || "unknown"}`;
     const pill = button("", () => tab("settings"), "secondary service-pill");
-    pill.append(
-      element("strong", name),
-      element("span", label, `service-${test?.state || "unknown"}`),
-    );
+    pill.append(element("strong", name), element("span", label, stateClass));
     if (test?.at) pill.append(element("span", test.at, "muted"));
     $("#service-status").append(pill);
+
+    const inline = document.querySelector(
+      `[data-service-inline="${service}"]`,
+    );
+    if (inline) {
+      inline.className = `service-inline ${stateClass}`;
+      inline.textContent = test?.at ? `${label} · ${test.at}` : label;
+    }
   }
 }
 renderServiceStatus();
@@ -1121,7 +1485,7 @@ setInterval(() => {
 
 function labelCells(body) {
   const headers = [...body.closest("table").querySelectorAll("th")].map(
-    (node) => node.textContent,
+    (node) => node.textContent.trim(),
   );
   for (const row of body.rows)
     for (const [i, cell] of [...row.cells].entries())
@@ -1133,6 +1497,55 @@ const secretFields = [
   "pttime_passkey",
   "qb_password",
 ];
+function syncSecretControls() {
+  const form = $("#settings-form");
+  for (const key of secretFields) {
+    const input = form.elements[key];
+    const clearBtn = form.querySelector(`[data-clear-secret="${key}"]`);
+    const clearing = secretsToClear.has(key);
+    const configured = Boolean(secretConfigured[key]);
+    if (clearBtn) {
+      clearBtn.hidden = !configured;
+      clearBtn.textContent = clearing ? "撤销清空" : "清空已保存";
+      clearBtn.classList.toggle("is-clearing", clearing);
+    }
+    input.placeholder = clearing
+      ? "保存后将清空已保存的值"
+      : configured
+        ? "已配置（留空保留）"
+        : key === "pttime_cookie"
+          ? "登录后从浏览器开发者工具复制"
+          : "尚未配置";
+  }
+}
+document.querySelectorAll("[data-toggle-secret]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.toggleSecret;
+    const input = $("#settings-form").elements[key];
+    const showing = input.type === "text";
+    input.type = showing ? "password" : "text";
+    btn.setAttribute("aria-pressed", String(!showing));
+    btn.setAttribute(
+      "aria-label",
+      `${showing ? "显示" : "隐藏"} ${secretLabels[key] || key}`,
+    );
+  });
+});
+document.querySelectorAll("[data-clear-secret]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.clearSecret;
+    const input = $("#settings-form").elements[key];
+    if (secretsToClear.has(key)) {
+      secretsToClear.delete(key);
+    } else {
+      secretsToClear.add(key);
+      input.value = "";
+    }
+    syncSecretControls();
+    updateDirty();
+  });
+});
+
 async function loadSettings() {
   const form = $("#settings-form");
   form.hidden = true;
@@ -1150,18 +1563,26 @@ async function loadSettings() {
     ])
       form.elements[key].value = data[key];
     form.qb_verify_tls.checked = data.qb_verify_tls;
+    secretsToClear.clear();
     for (const key of secretFields) {
-      form.elements[key].value = "";
-      form.elements[key].placeholder = data[key + "_configured"]
-        ? "已配置（留空保留）"
-        : "尚未配置";
+      const input = form.elements[key];
+      input.value = "";
+      input.type = "password";
+      secretConfigured[key] = Boolean(data[key + "_configured"]);
+      const toggle = form.querySelector(`[data-toggle-secret="${key}"]`);
+      if (toggle) {
+        toggle.setAttribute("aria-pressed", "false");
+        toggle.setAttribute("aria-label", `显示 ${secretLabels[key] || key}`);
+      }
     }
+    syncSecretControls();
     const locations = await api("/download-locations");
     $("#location-rows").replaceChildren();
     locations.items.forEach(addLocationRow);
-    settingsSnapshot = JSON.stringify([...new FormData(form)]);
+    settingsSnapshot = settingsFingerprint();
     locationsSnapshot = locationFingerprint();
     updateDirty();
+    updateLocationsDirty();
   } finally {
     form.hidden = false;
     $("#locations-form").hidden = false;
@@ -1170,14 +1591,25 @@ async function loadSettings() {
 formAction("#settings-form", async (form) => {
   const body = Object.fromEntries(new FormData(form));
   body.qb_verify_tls = form.qb_verify_tls.checked;
-  for (const key of secretFields) body[key] = body[key] || null;
-  await api("/admin/settings", { method: "PUT", body: JSON.stringify(body) });
   for (const key of secretFields) {
-    if (form.elements[key].value)
-      form.elements[key].placeholder = "已配置（留空保留）";
-    form.elements[key].value = "";
+    if (body[key]) body[key] = body[key];
+    else if (secretsToClear.has(key)) body[key] = "";
+    else body[key] = null;
   }
-  settingsSnapshot = JSON.stringify([...new FormData(form)]);
+  const saved = await api("/admin/settings", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+  secretsToClear.clear();
+  for (const key of secretFields) {
+    secretConfigured[key] = Boolean(saved[key + "_configured"]);
+    form.elements[key].value = "";
+    form.elements[key].type = "password";
+    const toggle = form.querySelector(`[data-toggle-secret="${key}"]`);
+    if (toggle) toggle.setAttribute("aria-pressed", "false");
+  }
+  syncSecretControls();
+  settingsSnapshot = settingsFingerprint();
   updateDirty();
   settingsRevision++;
   for (const service of Object.keys(connectionTests))
@@ -1261,37 +1693,59 @@ function addLocationRow(
 ) {
   const row = element("div", undefined, "location-row");
   row.dataset.id = value.id;
-  for (const [name, label] of [
-    ["id", "ID"],
-    ["name", "名称"],
-    ["path", "容器内路径"],
+  // Append inputs in natural visual order so keyboard Tab order matches layout.
+  for (const [name, label, cls] of [
+    ["name", "名称", "location-name"],
+    ["path", "容器内路径", "location-path"],
   ]) {
-    const wrap = element("label", label);
+    const wrap = element("label", label, cls);
     const input = element("input");
     input.name = name;
     input.value = value[name];
     input.required = true;
-    input.maxLength = name === "path" ? 1000 : name === "id" ? 64 : 100;
+    input.maxLength = name === "path" ? 1000 : 100;
     wrap.append(input);
-    if (name === "id") {
-      const advanced = element("details", undefined, "location-advanced");
-      advanced.append(element("summary", "高级：目录 ID"), wrap);
-      row.append(advanced);
-    } else row.append(wrap);
+    row.append(wrap);
   }
-  const label = element("label", "默认", "check");
+  const defaultLabel = element("label", "默认", "check location-default");
   const radio = element("input");
   radio.type = "radio";
   radio.name = "default_location";
   radio.checked = value.is_default;
-  label.prepend(radio);
-  row.append(
-    label,
-    button("移除", () => row.remove()),
+  defaultLabel.prepend(radio);
+  const removeBtn = button(
+    "移除",
+    () => {
+      const wasDefault = radio.checked;
+      row.remove();
+      if (wasDefault) {
+        const firstRadio = document.querySelector(
+          '.location-row input[type="radio"]',
+        );
+        if (firstRadio) firstRadio.checked = true;
+      }
+      updateLocationsDirty();
+    },
+    "secondary location-remove",
   );
+  const idWrap = element("label", "ID");
+  const idInput = element("input");
+  idInput.name = "id";
+  idInput.value = value.id;
+  idInput.required = true;
+  idInput.maxLength = 64;
+  idWrap.append(idInput);
+  const advanced = element("details", undefined, "location-advanced");
+  advanced.append(element("summary", "高级：目录 ID"), idWrap);
+  row.append(defaultLabel, removeBtn, advanced);
   $("#location-rows").append(row);
+  updateLocationsDirty();
 }
-$("#add-location").addEventListener("click", () => addLocationRow());
+$("#add-location").addEventListener("click", () => {
+  addLocationRow();
+  const rows = document.querySelectorAll(".location-row");
+  rows[rows.length - 1]?.querySelector('input[name="name"]')?.focus();
+});
 formAction("#locations-form", async () => {
   const items = [...document.querySelectorAll(".location-row")].map((row) => ({
     id: row.querySelector("[name=id]").value,
@@ -1304,15 +1758,39 @@ formAction("#locations-form", async () => {
     body: JSON.stringify({ items }),
   });
   locationsSnapshot = locationFingerprint();
+  updateLocationsDirty();
   notice("目录预设已保存");
 });
 async function loadTokens() {
   const data = await api("/admin/tokens");
   $("#token-list").replaceChildren();
+  if (!data.items.length) {
+    $("#token-list").append(
+      element("p", "还没有创建 API 令牌。", "muted empty-state"),
+    );
+    return;
+  }
+  const nowSeconds = Date.now() / 1000;
   for (const item of data.items) {
-    const row = element("div", undefined, "token-item");
-    const info = element("div", item.name);
+    const expired = !item.revoked && item.expires_at <= nowSeconds;
+    const inactive = Boolean(item.revoked || expired);
+    const row = element(
+      "div",
+      undefined,
+      `token-item${inactive ? " is-inactive" : ""}`,
+    );
+    const info = element("div");
+    const head = element("div", undefined, "token-item-head");
+    head.append(
+      element("span", item.name, "token-item-name"),
+      element(
+        "span",
+        item.revoked ? "已撤销" : expired ? "已过期" : "有效",
+        `badge ${item.revoked ? "token-badge-revoked" : expired ? "token-badge-expired" : "token-badge-active"}`,
+      ),
+    );
     info.append(
+      head,
       element(
         "p",
         item.scopes.map((scope) => scopeNames[scope] || scope).join(" · "),
@@ -1320,7 +1798,7 @@ async function loadTokens() {
       ),
       element(
         "p",
-        `有效至 ${date(item.expires_at)}${item.revoked ? " · 已撤销" : ""}`,
+        `有效至 ${date(item.expires_at)}${item.revoked ? " · 已撤销" : expired ? " · 已过期" : ""}`,
         "muted",
       ),
     );
@@ -1328,14 +1806,16 @@ async function loadTokens() {
     if (!item.revoked)
       row.append(
         button("撤销", async () => {
-          if (
-            !confirm(
-              `撤销“${item.name}”？使用该令牌的自动化将立即失去访问权限。`,
-            )
-          )
-            return;
+          const accepted = await confirmAction({
+            title: "撤销 API 令牌",
+            message: `撤销“${item.name}”？使用该令牌的自动化将立即失去访问权限。`,
+            confirmText: "撤销令牌",
+            danger: true,
+          });
+          if (!accepted) return;
           await api("/admin/tokens/" + item.id, { method: "DELETE" });
           await loadTokens();
+          notice(`令牌“${item.name}”已撤销`);
         }),
       );
     $("#token-list").append(row);
@@ -1350,11 +1830,11 @@ formAction("#token-form", async (form) => {
       expires_in_days: Number(form.days.value),
     }),
   });
+  form.elements.name.value = "";
   tokenValue = data.token;
   $("#token-reveal").hidden = false;
   $("#copy-feedback").textContent = "";
-  $("#new-token").textContent =
-    "请立即复制并安全保存；刷新后不再显示：\n" + data.token;
+  $("#new-token").textContent = data.token;
   $("#new-token").hidden = false;
   await loadTokens();
 });
@@ -1377,6 +1857,9 @@ $("#copy-token").addEventListener("click", () =>
       await loadSetupGuide().catch((err) =>
         notice("配置状态暂不可用：" + err.message, true),
       );
+      const initial = tabFromHash();
+      if (initial && initial !== "search")
+        await tab(initial, { syncHash: false });
     } else showLogin();
   } catch {
     showLogin();

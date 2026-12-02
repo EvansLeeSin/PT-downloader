@@ -42,8 +42,24 @@ try {
     .fill("test-only-qb-password");
   await page.locator("#settings-dirty").waitFor({ state: "visible" });
   assert.equal(await page.locator("#test-qb").isDisabled(), true);
-  page.once("dialog", (dialog) => dialog.dismiss());
+  // Test password visibility toggle without losing value.
+  await page.locator('[data-toggle-secret="site_api_key"]').click();
+  assert.equal(
+    await page
+      .locator("#settings-form [name=site_api_key]")
+      .getAttribute("type"),
+    "text",
+  );
+  await page.locator('[data-toggle-secret="site_api_key"]').click();
+  assert.equal(
+    await page
+      .locator("#settings-form [name=site_api_key]")
+      .getAttribute("type"),
+    "password",
+  );
   await page.locator("[data-tab=search]").click();
+  await page.locator("#confirm-dialog").waitFor({ state: "visible" });
+  await page.locator("#confirm-cancel").click();
   assert.equal(await page.locator("#settings-panel").isVisible(), true);
   await page.locator("#settings-form button[type=submit]").click();
   await page
@@ -52,21 +68,38 @@ try {
     .waitFor();
   await page.locator("#settings-dirty").waitFor({ state: "hidden" });
   await page.locator("#setup-guide").waitFor({ state: "hidden" });
+  // Configured secret exposes a clear button; verify toggle on/off.
+  await page
+    .locator('[data-clear-secret="site_api_key"]')
+    .waitFor({ state: "visible" });
   await page.locator("#test-qb").click();
   await page
     .locator("#connection-result")
     .filter({ hasText: "v5-test" })
     .waitFor();
+  assert.match(
+    await page.locator('[data-service-inline="qbittorrent"]').textContent(),
+    /上次测试成功/,
+  );
   await page.locator("[data-tab=search]").click();
   await page.locator("#search-form [name=keyword]").fill("测试资源");
+  await page.locator("#search-clear").waitFor({ state: "visible" });
   await page.route("**/api/v1/torrents/search?**", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 350));
     await route.continue();
   });
-  await page.locator("#search-form button").click();
+  await page.locator("#search-form button[type=submit]").click();
   await page.getByRole("button", { name: "搜索中…", exact: true }).waitFor();
   assert.equal(await page.locator("#next-page").isDisabled(), true);
   await page.locator("#results").getByText("浏览器测试资源 1080p").waitFor();
+  // Column sorting updates aria-sort cleanly.
+  await page.locator('[data-sort="seeders"]').click();
+  assert.equal(
+    await page
+      .locator('.results-table th:has([data-sort="seeders"])')
+      .getAttribute("aria-sort"),
+    "descending",
+  );
   assert.equal(
     await page.locator("#search-form [name=mode]").inputValue(),
     "normal",
@@ -77,7 +110,7 @@ try {
     page.waitForResponse((response) =>
       response.url().includes("/api/v1/torrents/search?"),
     ),
-    page.locator("#search-form button").click(),
+    page.locator("#search-form button[type=submit]").click(),
   ]);
   assert.equal(new URL(adultSearch.url()).searchParams.get("mode"), "adult");
   assert.equal(adultSearch.status(), 200);
@@ -98,7 +131,7 @@ try {
     page.waitForResponse((response) =>
       response.url().includes("/api/v1/torrents/search?"),
     ),
-    page.locator("#search-form button").click(),
+    page.locator("#search-form button[type=submit]").click(),
   ]);
   assert.equal(new URL(normalSearch.url()).searchParams.get("mode"), "normal");
   assert.equal(new URL(normalSearch.url()).searchParams.get("page"), "1");
@@ -111,15 +144,18 @@ try {
       body: JSON.stringify({ error: { message: "测试搜索故障" } }),
     }),
   );
-  await page.locator("#search-form button").click();
+  await page.locator("#search-form button[type=submit]").click();
   await page
     .locator("#search-feedback")
     .filter({ hasText: "测试搜索故障" })
     .waitFor();
   assert.equal(await page.locator("#results tr").count(), 1);
-  assert.equal(await page.locator("#search-form button").isEnabled(), true);
+  assert.equal(
+    await page.locator("#search-form button[type=submit]").isEnabled(),
+    true,
+  );
   await page.unroute("**/api/v1/torrents/search?**");
-  await page.locator("#search-form button").click();
+  await page.locator("#search-form button[type=submit]").click();
   await page
     .locator("#search-feedback")
     .filter({ hasText: "本页 1 条" })
@@ -228,9 +264,10 @@ try {
   await page.locator('#token-form [value="downloads:create"]').check();
   await page.locator("#token-form button").click();
   await page.locator("#new-token").filter({ hasText: "mtd_" }).waitFor();
-  const token = (await page.locator("#new-token").textContent())
-    .split("\n")
-    .at(-1);
+  // Token <pre> holds only the raw token without instruction prose.
+  const token = (await page.locator("#new-token").textContent()).trim();
+  assert.equal(token.includes("\n"), false);
+  assert.equal(await page.locator("#token-form [name=name]").inputValue(), "");
   await page.locator("#copy-token").click();
   await page.locator("#copy-feedback").filter({ hasText: "已复制" }).waitFor();
   assert.equal(
@@ -243,38 +280,48 @@ try {
   );
   assert.equal(result.status(), 200);
   assert.equal((await result.json()).items[0].path, "/downloads");
-  page.once("dialog", (dialog) => dialog.accept());
   await checkDarkSurfaces(page, ["#new-token", "#token-list .muted"]);
   await page.locator("#token-list button").first().click();
+  await page.locator("#confirm-dialog").waitFor({ state: "visible" });
+  await checkDarkSurfaces(page, ["#confirm-dialog", "#confirm-ok"]);
+  await page.locator("#confirm-ok").click();
   await page
-    .locator("#token-list")
-    .getByText(/已撤销/)
+    .locator("#token-list .token-badge-revoked")
+    .filter({ hasText: "已撤销" })
     .waitFor();
+  await checkDarkSurfaces(page, [
+    "#token-list .token-badge-revoked",
+    "#token-list .muted",
+  ]);
   const revoked = await page.request.get(
     "http://127.0.0.1:18088/api/v1/download-locations",
     { headers: { Authorization: "Bearer " + token } },
   );
   assert.equal(revoked.status(), 401);
   await page.locator("[data-tab=jobs]").click();
+  assert.equal(await page.evaluate(() => location.hash), "#jobs");
   const beforeDelete = await page.request.get(
     "http://127.0.0.1:18088/api/v1/downloads",
   );
   const jobId = (await beforeDelete.json()).items[0].id;
-  await page.locator("#jobs button").first().click();
+  // Clicking the row itself opens the detail drawer.
+  await page.locator("#jobs tr .job-name").first().click();
   await page
     .locator("#job-detail .drawer-delete")
     .waitFor({ state: "visible" });
-  page.once("dialog", (dialog) => dialog.dismiss());
   await page
     .locator("#job-detail")
     .getByRole("button", { name: "删除提交记录", exact: true })
     .click();
+  await page.locator("#confirm-dialog").waitFor({ state: "visible" });
+  await page.locator("#confirm-cancel").click();
   assert.equal(await page.locator("#jobs tr").count(), 1);
-  page.once("dialog", (dialog) => dialog.accept());
   await page
     .locator("#job-detail")
     .getByRole("button", { name: "删除提交记录", exact: true })
     .click();
+  await page.locator("#confirm-dialog").waitFor({ state: "visible" });
+  await page.locator("#confirm-ok").click();
   await page.waitForFunction(() =>
     document.querySelector("#jobs-count").textContent.includes("共 0 条记录"),
   );

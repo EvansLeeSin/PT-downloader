@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <meta name="color-scheme" content="dark light" />
-    <title>M-Team Downloader</title>
+    <title>PT Downloader</title>
     <script src="/static/theme.js"></script>
     <link
       rel="preload"
@@ -26,8 +26,8 @@
           ><i></i><i></i><i></i><i></i><i></i
         ></span>
         <div>
-          <h1>M-Team Downloader</h1>
-          <p>搜索资源，选择目录，提交到你的 qBittorrent。</p>
+          <h1>PT Downloader</h1>
+          <p>支持 M-Team / PTTime 资源搜索，选择目录并提交到 qBittorrent。</p>
         </div>
       </div>
       <div class="header-actions">
@@ -124,7 +124,15 @@
                 aria-label="搜索关键词"
                 aria-keyshortcuts="/ Control+K Meta+K"
                 autocomplete="off"
-              /><kbd title="按 / 或 Ctrl+K 聚焦搜索">/</kbd>
+              /><button
+                type="button"
+                id="search-clear"
+                class="search-clear quiet"
+                aria-label="清空搜索词"
+                title="清空"
+                hidden
+              >×</button
+              ><kbd title="按 / 或 Ctrl+K 聚焦搜索">/</kbd>
             </div>
             <select name="site" aria-label="搜索站点">
               <option value="mteam">M-Team</option>
@@ -145,9 +153,21 @@
               <thead>
                 <tr>
                   <th>资源</th>
-                  <th class="num">大小</th>
-                  <th>做种 / 下载</th>
-                  <th>优惠</th>
+                  <th class="num" aria-sort="none">
+                    <button type="button" class="sort-btn" data-sort="size_bytes">
+                      大小 <span class="sort-indicator" aria-hidden="true"></span>
+                    </button>
+                  </th>
+                  <th aria-sort="none">
+                    <button type="button" class="sort-btn" data-sort="seeders">
+                      做种 / 下载 <span class="sort-indicator" aria-hidden="true"></span>
+                    </button>
+                  </th>
+                  <th aria-sort="none">
+                    <button type="button" class="sort-btn" data-sort="promotion">
+                      优惠 <span class="sort-indicator" aria-hidden="true"></span>
+                    </button>
+                  </th>
                   <th><span class="visually-hidden">操作</span></th>
                 </tr>
               </thead>
@@ -287,86 +307,231 @@
               有未保存的修改。请先保存，再测试新配置。
             </p>
             <p class="muted">
-              密钥与密码加密保存，不会回显。留空保留已有值。更换前请等待排队任务处理完。
+              密钥与密码加密保存，不会回显。留空保留已有值，或点击“清空已保存”移除凭据。更换前请等待排队任务处理完。
             </p>
-            <form id="settings-form" class="grid-form">
-              <fieldset class="form-group">
-                <legend>M-Team</legend>
-                <label
-                  >网页地址<input name="site_url" type="url" required
-                /></label>
-                <label
-                  >API 地址<input name="site_api_url" type="url" required
-                /></label>
-                <label
-                  >API Key<input
-                    name="site_api_key"
-                    type="password"
-                    autocomplete="new-password"
-                /></label>
+            <form id="settings-form" class="settings-form">
+              <div class="settings-sites">
+                <fieldset class="form-group service-card">
+                  <div class="group-header">
+                    <div class="group-title">
+                      <legend>M-Team</legend>
+                      <span
+                        class="service-inline service-unknown"
+                        data-service-inline="mteam"
+                        >未测试</span
+                      >
+                    </div>
+                    <button type="button" id="test-mteam" class="secondary test-btn">
+                      测试连接
+                    </button>
+                  </div>
+                  <label
+                    >网页地址<input name="site_url" type="url" required
+                  /></label>
+                  <label
+                    >API 地址<input name="site_api_url" type="url" required
+                  /></label>
+                  <div class="field">
+                    <div class="label-row">
+                      <label for="field-site-api-key">API Key</label>
+                      <button
+                        type="button"
+                        class="secret-clear quiet"
+                        data-clear-secret="site_api_key"
+                        hidden
+                      >
+                        清空已保存
+                      </button>
+                    </div>
+                    <div class="secret-wrap">
+                      <input
+                        id="field-site-api-key"
+                        name="site_api_key"
+                        type="password"
+                        autocomplete="new-password"
+                      />
+                      <button
+                        type="button"
+                        class="secret-toggle quiet"
+                        data-toggle-secret="site_api_key"
+                        aria-label="显示 API Key"
+                        aria-pressed="false"
+                        title="显示 / 隐藏"
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                </fieldset>
+                <fieldset class="form-group service-card">
+                  <div class="group-header">
+                    <div class="group-title">
+                      <legend>PTTime</legend>
+                      <span
+                        class="service-inline service-unknown"
+                        data-service-inline="pttime"
+                        >未测试</span
+                      >
+                    </div>
+                    <button type="button" id="test-pttime" class="secondary test-btn">
+                      测试连接
+                    </button>
+                  </div>
+                  <label
+                    >网页地址<input name="pttime_url" type="url" required
+                  /></label>
+                  <div class="field">
+                    <div class="label-row">
+                      <label for="field-pttime-cookie">Cookie</label>
+                      <button
+                        type="button"
+                        class="secret-clear quiet"
+                        data-clear-secret="pttime_cookie"
+                        hidden
+                      >
+                        清空已保存
+                      </button>
+                    </div>
+                    <div class="secret-wrap">
+                      <input
+                        id="field-pttime-cookie"
+                        name="pttime_cookie"
+                        type="password"
+                        autocomplete="new-password"
+                        placeholder="登录后从浏览器开发者工具复制"
+                      />
+                      <button
+                        type="button"
+                        class="secret-toggle quiet"
+                        data-toggle-secret="pttime_cookie"
+                        aria-label="显示 Cookie"
+                        aria-pressed="false"
+                        title="显示 / 隐藏"
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <div class="label-row">
+                      <label for="field-pttime-passkey">Passkey</label>
+                      <button
+                        type="button"
+                        class="secret-clear quiet"
+                        data-clear-secret="pttime_passkey"
+                        hidden
+                      >
+                        清空已保存
+                      </button>
+                    </div>
+                    <div class="secret-wrap">
+                      <input
+                        id="field-pttime-passkey"
+                        name="pttime_passkey"
+                        type="password"
+                        autocomplete="new-password"
+                        maxlength="64"
+                      />
+                      <button
+                        type="button"
+                        class="secret-toggle quiet"
+                        data-toggle-secret="pttime_passkey"
+                        aria-label="显示 Passkey"
+                        aria-pressed="false"
+                        title="显示 / 隐藏"
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                  <label
+                    >User-Agent（可选）<input
+                      name="pttime_user_agent"
+                      maxlength="500"
+                      autocomplete="off"
+                      placeholder="建议填复制 Cookie 时所用浏览器的 UA"
+                  /></label>
+                </fieldset>
+              </div>
+              <fieldset class="form-group service-card settings-downloader">
+                <div class="group-header">
+                  <div class="group-title">
+                    <legend>qBittorrent</legend>
+                    <span
+                      class="service-inline service-unknown"
+                      data-service-inline="qbittorrent"
+                      >未测试</span
+                    >
+                  </div>
+                  <button type="button" id="test-qb" class="secondary test-btn">
+                    测试连接
+                  </button>
+                </div>
+                <div class="downloader-fields">
+                  <label
+                    >WebUI 地址<input
+                      name="qb_url"
+                      type="url"
+                      placeholder="http://192.168.1.10:8080"
+                      required
+                  /></label>
+                  <label
+                    >下载标签<input name="download_tag" maxlength="100"
+                  /></label>
+                  <label
+                    >用户名<input name="qb_username" autocomplete="off" required
+                  /></label>
+                  <div class="field">
+                    <div class="label-row">
+                      <label for="field-qb-password">密码</label>
+                      <button
+                        type="button"
+                        class="secret-clear quiet"
+                        data-clear-secret="qb_password"
+                        hidden
+                      >
+                        清空已保存
+                      </button>
+                    </div>
+                    <div class="secret-wrap">
+                      <input
+                        id="field-qb-password"
+                        name="qb_password"
+                        type="password"
+                        autocomplete="new-password"
+                      />
+                      <button
+                        type="button"
+                        class="secret-toggle quiet"
+                        data-toggle-secret="qb_password"
+                        aria-label="显示密码"
+                        aria-pressed="false"
+                        title="显示 / 隐藏"
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                  <label class="check full"
+                    ><input name="qb_verify_tls" type="checkbox" />验证
+                    qBittorrent HTTPS 证书（推荐）</label
+                  >
+                </div>
               </fieldset>
-              <fieldset class="form-group">
-                <legend>PTTime</legend>
-                <label
-                  >网页地址<input name="pttime_url" type="url" required
-                /></label>
-                <label
-                  >Cookie<input
-                    name="pttime_cookie"
-                    type="password"
-                    autocomplete="new-password"
-                    placeholder="登录后从浏览器开发者工具复制"
-                /></label>
-                <label
-                  >Passkey<input
-                    name="pttime_passkey"
-                    type="password"
-                    autocomplete="new-password"
-                    maxlength="64"
-                /></label>
-                <label
-                  >User-Agent（可选）<input
-                    name="pttime_user_agent"
-                    maxlength="500"
-                    autocomplete="off"
-                    placeholder="建议填复制 Cookie 时所用浏览器的 UA"
-                /></label>
-              </fieldset>
-              <fieldset class="form-group">
-                <legend>qBittorrent</legend>
-                <label
-                  >WebUI 地址<input
-                    name="qb_url"
-                    type="url"
-                    placeholder="http://192.168.1.10:8080"
-                    required
-                /></label>
-                <label
-                  >用户名<input name="qb_username" autocomplete="off" required
-                /></label>
-                <label
-                  >密码<input
-                    name="qb_password"
-                    type="password"
-                    autocomplete="new-password"
-                /></label>
-                <label
-                  >下载标签<input name="download_tag" maxlength="100"
-                /></label>
-                <label class="check"
-                  ><input name="qb_verify_tls" type="checkbox" />验证
-                  qBittorrent HTTPS 证书（推荐）</label
-                >
-              </fieldset>
-              <div class="actions full">
-                <button type="submit">保存连接设置</button
-                ><button type="button" id="test-mteam" class="secondary">
-                  测试已保存的 M-Team</button
-                ><button type="button" id="test-pttime" class="secondary">
-                  测试已保存的 PTTime</button
-                ><button type="button" id="test-qb" class="secondary">
-                  测试已保存的 qBittorrent
-                </button>
+              <div class="actions form-footer">
+                <button type="submit">保存连接设置</button>
               </div>
             </form>
             <section
@@ -379,8 +544,13 @@
           <div class="card">
             <div class="section-title">
               <h2>保存目录预设</h2>
-              <button id="add-location" class="secondary">添加目录</button>
+              <button id="add-location" class="secondary" type="button">
+                添加目录
+              </button>
             </div>
+            <p id="locations-dirty" class="unsaved" role="status" hidden>
+              目录预设存在未保存的修改，请记得保存。
+            </p>
             <p class="muted">
               填写 qBittorrent 容器内的绝对路径，例如
               /downloads。应用不访问这些目录，也不验证远端写入权限。
@@ -392,7 +562,16 @@
           </div>
         </section>
         <section id="tokens-panel" class="card tab-panel" hidden>
-          <h2>AI / 自动化访问令牌</h2>
+          <div class="section-title">
+            <h2>AI / 自动化访问令牌</h2>
+            <a
+              class="mobile-docs-link"
+              href="/docs"
+              target="_blank"
+              rel="noopener"
+              >API 文档 ↗</a
+            >
+          </div>
           <p class="muted">
             令牌仅在创建时显示一次。它不能修改设置、管理其他令牌或删除下载文件。
           </p>
@@ -445,6 +624,9 @@
             <button type="submit">创建令牌</button>
           </form>
           <div id="token-reveal" hidden>
+            <p class="muted token-reveal-note">
+              请立即复制并安全保存，刷新或离开页面后不再显示：
+            </p>
             <pre id="new-token" hidden></pre>
             <button id="copy-token" type="button" class="secondary">
               复制令牌</button
@@ -474,6 +656,18 @@
           </button>
         </div>
       </form>
+    </dialog>
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+      <div class="confirm-body">
+        <h2 id="confirm-title">确认操作</h2>
+        <p id="confirm-message"></p>
+        <div class="actions">
+          <button type="button" id="confirm-ok">确定</button
+          ><button type="button" id="confirm-cancel" class="secondary">
+            取消
+          </button>
+        </div>
+      </div>
     </dialog>
   </body>
 </html>
