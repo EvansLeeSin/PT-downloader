@@ -1,3 +1,4 @@
+import re
 from pathlib import PurePosixPath
 from typing import Literal
 from urllib.parse import urlsplit
@@ -6,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 Scope = Literal["search:read", "downloads:read", "downloads:create", "downloads:delete"]
 SearchMode = Literal["normal", "adult"]
+Site = Literal["mteam", "pttime"]
+RESOURCE_ID_PATTERN = r"^(mteam|pttime):[1-9][0-9]{0,19}$"
 
 
 class StrictModel(BaseModel):
@@ -41,11 +44,48 @@ class Settings(StrictModel):
     qb_password: str = Field(default="", repr=False, max_length=4096)
     qb_verify_tls: bool = True
     download_tag: str = Field(default="mteam-downloader", max_length=100)
+    pttime_url: str = "https://www.pttime.org"
+    pttime_cookie: str = Field(default="", repr=False, max_length=8192)
+    pttime_passkey: str = Field(default="", repr=False, max_length=64)
+    pttime_user_agent: str = Field(default="", max_length=500)
 
-    @field_validator("site_url", "site_api_url")
+    @field_validator("site_url", "site_api_url", "pttime_url")
     @classmethod
     def site_address(cls, value: str) -> str:
         return validate_base_url(value, https_only=True)
+
+    @field_validator("pttime_cookie")
+    @classmethod
+    def cookie_header(cls, value: str | None) -> str | None:
+        if value is None:  # SettingsUpdate: keep the stored value
+            return None
+        value = value.strip()
+        # Accept a value pasted together with its "Cookie:" header name.
+        if value.lower().startswith("cookie:"):
+            value = value[7:].strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("Cookie 不能包含换行或控制字符")
+        return value
+
+    @field_validator("pttime_passkey")
+    @classmethod
+    def passkey(cls, value: str | None) -> str | None:
+        if value is None:  # SettingsUpdate: keep the stored value
+            return None
+        value = value.strip()
+        if value and not re.fullmatch(r"[0-9a-fA-F]{32}", value):
+            raise ValueError("passkey 应为 32 位十六进制字符")
+        return value.lower()
+
+    @field_validator("pttime_user_agent")
+    @classmethod
+    def user_agent(cls, value: str | None) -> str | None:
+        if value is None:  # SettingsUpdate: keep the stored value
+            return None
+        value = value.strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("User-Agent 不能包含换行或控制字符")
+        return value
 
     @field_validator("qb_url")
     @classmethod
@@ -57,6 +97,8 @@ class SettingsUpdate(Settings):
     # null/omitted retains existing credentials; empty string deliberately clears them.
     site_api_key: str | None = Field(default=None, repr=False, max_length=4096)
     qb_password: str | None = Field(default=None, repr=False, max_length=4096)
+    pttime_cookie: str | None = Field(default=None, repr=False, max_length=8192)
+    pttime_passkey: str | None = Field(default=None, repr=False, max_length=64)
 
 
 class Location(StrictModel):
@@ -102,7 +144,7 @@ class TokenCreate(StrictModel):
 
 
 class DownloadCreate(StrictModel):
-    torrent_id: str = Field(pattern=r"^mteam:[1-9][0-9]{0,19}$")
+    torrent_id: str = Field(pattern=RESOURCE_ID_PATTERN)
     location_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     start_paused: bool = False
 

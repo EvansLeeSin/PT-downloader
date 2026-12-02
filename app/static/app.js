@@ -46,7 +46,7 @@ function locationsDirty() {
 }
 function updateDirty() {
   $("#settings-dirty").hidden = !settingsDirty();
-  for (const id of ["#test-mteam", "#test-qb"])
+  for (const id of ["#test-mteam", "#test-pttime", "#test-qb"])
     $(id).disabled = settingsDirty();
 }
 $("#settings-form").addEventListener("input", updateDirty);
@@ -66,7 +66,11 @@ function technicalDetails(data) {
 }
 async function loadSetupGuide() {
   const data = await api("/admin/settings");
-  const site = Boolean(data.site_api_key_configured);
+  const mteam = Boolean(data.site_api_key_configured);
+  const pttime = Boolean(
+    data.pttime_cookie_configured && data.pttime_passkey_configured,
+  );
+  const site = mteam || pttime;
   const qb = Boolean(
     data.qb_url && data.qb_username && data.qb_password_configured,
   );
@@ -74,7 +78,7 @@ async function loadSetupGuide() {
   $("#setup-steps").replaceChildren(
     element(
       "li",
-      `${site ? "已保存" : "待配置"} · M-Team API 地址与密钥`,
+      `${site ? "已保存" : "待配置"} · 至少一个站点：M-Team API Key，或 PTTime Cookie 与 Passkey`,
       site ? "done" : "",
     ),
     element(
@@ -151,7 +155,8 @@ function showLogin() {
   jobsFilter = "all";
   lastJobsUpdate = null;
   closeJobDetail(false);
-  connectionTests.mteam = connectionTests.qbittorrent = null;
+  for (const service of Object.keys(connectionTests))
+    connectionTests[service] = null;
   renderServiceStatus();
   settingsSnapshot = locationsSnapshot = null;
   if ($("#download-dialog").open) $("#download-dialog").close();
@@ -334,6 +339,7 @@ formAction("#search-form", async (form) => {
   if (searchLoading) return;
   const criteria = {
     keyword: form.keyword.value.trim(),
+    site: form.site.value,
     mode: form.mode.value,
     free_only: form.free_only.checked,
   };
@@ -405,14 +411,14 @@ async function search(targetPage = page, criteria = searchState) {
       const row = element("tr");
       const cell = element(
         "td",
-        "未找到资源。试试更短的关键词、切换综合 / 成人分区，或取消免费筛选。",
+        "未找到资源。试试更短的关键词、切换站点或综合 / 成人分区，或取消免费筛选。",
         "muted empty-state",
       );
       cell.colSpan = 5;
       row.append(cell);
       $("#results").append(row);
     }
-    feedback.textContent = `“${searchState.keyword}” · ${searchState.mode === "adult" ? "成人" : "综合"}${searchState.free_only ? " · 免费筛选" : ""} · 本页 ${result.items.length} 条${Number.isFinite(result.total) ? ` / 共 ${result.total} 条` : ""}`;
+    feedback.textContent = `“${searchState.keyword}” · ${siteNames[searchState.site] || searchState.site} · ${searchState.mode === "adult" ? "成人" : "综合"}${searchState.free_only ? " · 免费筛选" : ""} · 本页 ${result.items.length} 条${Number.isFinite(result.total) ? ` / 共 ${result.total} 条` : ""}`;
     labelCells($("#results"));
     $("#page-label").textContent = `第 ${result.page} 页`;
     $("#prev-page").disabled = result.page <= 1;
@@ -631,7 +637,9 @@ let selectedJobId = null;
 let drawerRequest = 0;
 let drawerReturnFocus = null;
 const mobileDrawer = window.matchMedia("(max-width: 900px)");
-const connectionTests = { mteam: null, qbittorrent: null };
+const siteNames = { mteam: "M-Team", pttime: "PTTime" };
+const serviceNames = { ...siteNames, qbittorrent: "qBittorrent" };
+const connectionTests = { mteam: null, pttime: null, qbittorrent: null };
 
 function currentSavePath(job) {
   return job.download_status?.save_path || job.actual_save_path;
@@ -1056,10 +1064,7 @@ async function deleteJobRecord(job) {
 }
 function renderServiceStatus() {
   $("#service-status").replaceChildren();
-  for (const [service, name] of [
-    ["mteam", "M-Team"],
-    ["qbittorrent", "qBittorrent"],
-  ]) {
+  for (const [service, name] of Object.entries(serviceNames)) {
     const test = connectionTests[service];
     const label = !test
       ? "未测试"
@@ -1122,6 +1127,12 @@ function labelCells(body) {
     for (const [i, cell] of [...row.cells].entries())
       if (cell.colSpan === 1) cell.dataset.label = headers[i];
 }
+const secretFields = [
+  "site_api_key",
+  "pttime_cookie",
+  "pttime_passkey",
+  "qb_password",
+];
 async function loadSettings() {
   const form = $("#settings-form");
   form.hidden = true;
@@ -1131,13 +1142,15 @@ async function loadSettings() {
     for (const key of [
       "site_url",
       "site_api_url",
+      "pttime_url",
+      "pttime_user_agent",
       "qb_url",
       "qb_username",
       "download_tag",
     ])
       form.elements[key].value = data[key];
     form.qb_verify_tls.checked = data.qb_verify_tls;
-    for (const key of ["site_api_key", "qb_password"]) {
+    for (const key of secretFields) {
       form.elements[key].value = "";
       form.elements[key].placeholder = data[key + "_configured"]
         ? "已配置（留空保留）"
@@ -1157,15 +1170,13 @@ async function loadSettings() {
 formAction("#settings-form", async (form) => {
   const body = Object.fromEntries(new FormData(form));
   body.qb_verify_tls = form.qb_verify_tls.checked;
-  body.site_api_key = body.site_api_key || null;
-  body.qb_password = body.qb_password || null;
+  for (const key of secretFields) body[key] = body[key] || null;
   await api("/admin/settings", { method: "PUT", body: JSON.stringify(body) });
-  if (form.site_api_key.value)
-    form.site_api_key.placeholder = "已配置（留空保留）";
-  if (form.qb_password.value)
-    form.qb_password.placeholder = "已配置（留空保留）";
-  form.site_api_key.value = "";
-  form.qb_password.value = "";
+  for (const key of secretFields) {
+    if (form.elements[key].value)
+      form.elements[key].placeholder = "已配置（留空保留）";
+    form.elements[key].value = "";
+  }
   settingsSnapshot = JSON.stringify([...new FormData(form)]);
   updateDirty();
   settingsRevision++;
@@ -1173,11 +1184,12 @@ formAction("#settings-form", async (form) => {
     connectionTests[service] = { state: "stale" };
   renderServiceStatus();
   $("#connection-result").hidden = true;
-  notice("连接设置已保存，请分别测试两个服务的连接");
+  notice("连接设置已保存，请分别测试各服务的连接");
   await loadSetupGuide();
 });
 for (const [selector, service] of [
   ["#test-mteam", "mteam"],
+  ["#test-pttime", "pttime"],
   ["#test-qb", "qbittorrent"],
 ])
   $(selector).addEventListener("click", () =>
@@ -1187,7 +1199,7 @@ for (const [selector, service] of [
         return;
       }
       const box = $("#connection-result");
-      const name = service === "mteam" ? "M-Team" : "qBittorrent";
+      const name = serviceNames[service];
       box.hidden = false;
       box.replaceChildren(element("p", `正在测试已保存的 ${name} 连接…`));
       const testRevision = settingsRevision;
