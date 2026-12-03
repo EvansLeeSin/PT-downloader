@@ -101,10 +101,16 @@ try {
     "descending",
   );
   assert.equal(
-    await page.locator("#search-form [name=mode]").inputValue(),
-    "normal",
+    await page
+      .locator('#search-form input[name="mode"][value="normal"]')
+      .isChecked(),
+    true,
   );
-  await page.locator("#search-form [name=mode]").selectOption("adult");
+  // Recent searches bar records the successful query.
+  await page.locator("#recent-searches").waitFor({ state: "visible" });
+  await page
+    .locator('#search-form .seg-option:has(input[name="mode"][value="adult"])')
+    .click();
   await page.waitForTimeout(1100); // Respect the site's one-second search cooldown.
   const [adultSearch] = await Promise.all([
     page.waitForResponse((response) =>
@@ -126,7 +132,9 @@ try {
   assert.equal(new URL(adultPage.url()).searchParams.get("page"), "2");
   assert.equal(adultPage.status(), 200);
   await page.locator("#page-label").getByText("第 2 页").waitFor();
-  await page.locator("#search-form [name=mode]").selectOption("normal");
+  await page
+    .locator('#search-form .seg-option:has(input[name="mode"][value="normal"])')
+    .click();
   const [normalSearch] = await Promise.all([
     page.waitForResponse((response) =>
       response.url().includes("/api/v1/torrents/search?"),
@@ -177,6 +185,10 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.locator("#results button").click();
   await page.locator("#download-dialog").waitFor({ state: "visible" });
+  // Visual location picker card renders for <= 6 locations.
+  await page
+    .locator('#download-location-picker .location-card[aria-checked="true"]')
+    .waitFor({ state: "visible" });
   const submissionKeys = [];
   await page.route("**/api/v1/downloads", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
@@ -254,14 +266,15 @@ try {
     .filter({ hasText: "downloading" })
     .waitFor();
   await page.locator("[data-tab=tokens]").click();
-  await page.locator("#theme-select").selectOption("dark");
+  await page.locator('#theme-switcher [data-theme-value="dark"]').click();
   await checkDarkSurfaces(page, [
     "#tokens-panel",
     "#token-form input",
     "#token-form button",
+    ".scope-card",
   ]);
   await page.locator("#token-form [name=name]").fill("Browser AI");
-  await page.locator('#token-form [value="downloads:create"]').check();
+  await page.locator('.scope-card:has([value="downloads:create"])').click();
   await page.locator("#token-form button").click();
   await page.locator("#new-token").filter({ hasText: "mtd_" }).waitFor();
   // Token <pre> holds only the raw token without instruction prose.

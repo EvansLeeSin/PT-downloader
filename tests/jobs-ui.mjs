@@ -126,7 +126,11 @@ export async function checkJobsWorkspace(page, base) {
       .evaluate((node) => node.classList.contains("has-detail")),
     true,
   );
-  await page.locator("#theme-select").selectOption("dark");
+  await page.locator('#theme-switcher [data-theme-value="dark"]').click();
+  // Verify telemetry strip aggregates live download/upload/attention counts.
+  assert.equal(await page.locator("#metric-attention").textContent(), "6");
+  assert.equal(await page.locator("#metric-active").textContent(), "3");
+  assert.match(await page.locator("#metric-ul").textContent(), /2\.50 MiB\/s/);
   await checkDarkSurfaces(page, [
     "#jobs-main",
     "#job-detail",
@@ -135,6 +139,8 @@ export async function checkJobsWorkspace(page, base) {
     ".status-uncertain",
     "#job-detail .drawer-refresh",
     ".filter-tabs button[aria-pressed=true]",
+    ".telemetry-card",
+    "#metric-attention-card",
   ]);
   await page.screenshot({
     path: "/tmp/mteam-dark-desktop.png",
