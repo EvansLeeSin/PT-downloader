@@ -271,10 +271,12 @@ try {
     "#tokens-panel",
     "#token-form input",
     "#token-form button",
-    ".scope-card",
+    "#token-form .scope-card",
   ]);
   await page.locator("#token-form [name=name]").fill("Browser AI");
-  await page.locator('.scope-card:has([value="downloads:create"])').click();
+  await page
+    .locator('#token-form .scope-card:has([value="downloads:create"])')
+    .click();
   await page.locator("#token-form button").click();
   await page.locator("#new-token").filter({ hasText: "mtd_" }).waitFor();
   // Token <pre> holds only the raw token without instruction prose.
@@ -294,7 +296,30 @@ try {
   assert.equal(result.status(), 200);
   assert.equal((await result.json()).items[0].path, "/downloads");
   await checkDarkSurfaces(page, ["#new-token", "#token-list .muted"]);
-  await page.locator("#token-list button").first().click();
+  // Edit permissions on the existing active API token without regenerating it.
+  await page
+    .locator("#token-list")
+    .getByRole("button", { name: "编辑权限", exact: true })
+    .first()
+    .click();
+  await page.locator("#token-edit-dialog").waitFor({ state: "visible" });
+  await checkDarkSurfaces(page, [
+    "#token-edit-dialog",
+    "#token-edit-dialog .scope-card",
+  ]);
+  await page
+    .locator('#token-edit-form .scope-card:has([value="downloads:delete"])')
+    .click();
+  await page.locator('#token-edit-form button[type="submit"]').click();
+  await page
+    .locator("#token-list")
+    .getByText(/删除记录与文件/)
+    .waitFor();
+  await page
+    .locator("#token-list")
+    .getByRole("button", { name: "撤销", exact: true })
+    .first()
+    .click();
   await page.locator("#confirm-dialog").waitFor({ state: "visible" });
   await checkDarkSurfaces(page, ["#confirm-dialog", "#confirm-ok"]);
   await page.locator("#confirm-ok").click();
@@ -326,15 +351,20 @@ try {
     .locator("#job-detail")
     .getByRole("button", { name: "删除提交记录", exact: true })
     .click();
-  await page.locator("#confirm-dialog").waitFor({ state: "visible" });
-  await page.locator("#confirm-cancel").click();
+  await page.locator("#delete-job-dialog").waitFor({ state: "visible" });
+  await checkDarkSurfaces(page, [
+    "#delete-job-dialog",
+    "#delete-job-dialog .mode-card",
+    "#delete-job-submit",
+  ]);
+  await page.locator("#cancel-delete-job").click();
   assert.equal(await page.locator("#jobs tr").count(), 1);
   await page
     .locator("#job-detail")
     .getByRole("button", { name: "删除提交记录", exact: true })
     .click();
-  await page.locator("#confirm-dialog").waitFor({ state: "visible" });
-  await page.locator("#confirm-ok").click();
+  await page.locator("#delete-job-dialog").waitFor({ state: "visible" });
+  await page.locator("#delete-job-submit").click();
   await page.waitForFunction(() =>
     document.querySelector("#jobs-count").textContent.includes("共 0 条记录"),
   );
@@ -370,6 +400,55 @@ try {
     await page.waitForTimeout(200);
   }
   assert.equal(repeatStatus.submission_status, "exists");
+  // Deleting an "exists" record shows a strong warning and requires explicit file-delete ack.
+  await page.locator("#refresh-jobs").click();
+  await page.locator("#jobs tr .job-name").first().click();
+  await page
+    .locator("#job-detail")
+    .getByRole("button", { name: "删除提交记录", exact: true })
+    .click();
+  await page.locator("#delete-job-dialog").waitFor({ state: "visible" });
+  await page
+    .locator("#delete-job-warning")
+    .filter({ hasText: "强警告：该任务在提交前已存在于 qBittorrent" })
+    .waitFor();
+  await page.locator("#delete-files-option").click();
+  assert.equal(await page.locator("#delete-job-submit").isDisabled(), true);
+  await checkDarkSurfaces(page, [
+    "#delete-job-warning",
+    "#delete-files-guard",
+  ]);
+  await page.locator("#delete-files-ack").check();
+  assert.equal(await page.locator("#delete-job-submit").isDisabled(), false);
+  await page.locator("#delete-job-submit").click();
+  await page.waitForFunction(() =>
+    document.querySelector("#jobs-count").textContent.includes("共 0 条记录"),
+  );
+  // After linked qB deletion, submitting again creates a fresh "added" task rather than "exists".
+  const recreated = await page.request.post(
+    "http://127.0.0.1:18088/api/v1/downloads",
+    {
+      headers: {
+        Origin: "http://127.0.0.1:18088",
+        "Idempotency-Key": "browser-after-qb-file-deletion",
+      },
+      data: { torrent_id: "mteam:123456" },
+    },
+  );
+  assert.equal(recreated.status(), 202);
+  const recreatedId = (await recreated.json()).id;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    repeatStatus = await (
+      await page.request.get(
+        "http://127.0.0.1:18088/api/v1/downloads/" +
+          recreatedId +
+          "?include_live=false",
+      )
+    ).json();
+    if (repeatStatus.submission_status === "added") break;
+    await page.waitForTimeout(200);
+  }
+  assert.equal(repeatStatus.submission_status, "added");
   await checkJobsWorkspace(page, repeatStatus);
   await page.locator("#logout").click();
   await page.locator("#login-panel").waitFor({ state: "visible" });

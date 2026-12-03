@@ -43,6 +43,7 @@ from app.models import (
     SettingsUpdate,
     Site,
     TokenCreate,
+    TokenUpdate,
     Torrent,
 )
 from app.service import DownloadWorker, SearchService, public_download_status, public_job
@@ -268,6 +269,15 @@ def create_app(data_dir: Path | None = None, admin_password: str | None = None, 
         )
         return {**metadata, "token": token}
 
+    @application.patch(
+        "/api/v1/admin/tokens/{token_id}",
+        tags=["管理员"],
+        dependencies=[Depends(require_admin)],
+        summary="更新有效 API 令牌的权限范围",
+    )
+    def update_token(token_id: str, payload: TokenUpdate, request: Request):
+        return request.app.state.store.update_token_scopes(token_id, payload.scopes)
+
     @application.delete(
         "/api/v1/admin/tokens/{token_id}",
         status_code=204,
@@ -393,11 +403,47 @@ def create_app(data_dir: Path | None = None, admin_password: str | None = None, 
         status_code=204,
         tags=["下载"],
         dependencies=[Depends(require_scope("downloads:delete"))],
-        summary="仅删除提交记录，不删除下载器任务或文件",
+        summary="删除提交记录，可选联动删除 qBittorrent 任务及本地文件",
     )
-    def delete_download(job_id: str, request: Request):
-        request.app.state.store.delete_job(job_id)
-        return Response(status_code=204)
+    def delete_download(
+        job_id: str,
+        request: Request,
+        delete_files: Annotated[
+            bool,
+            Query(description="为 true 时同时从 qBittorrent 移除对应任务并永久删除本地文件"),
+        ] = False,
+    ):
+        store = request.app.state.store
+        if not delete_files:
+            store.delete_job(job_id)
+            return Response(status_code=204, headers={"X-Downloader-Action": "skipped"})
+        job = store.job(job_id)
+        if job["submission_status"] in ("queued", "processing"):
+            raise AppError("JOB_ACTIVE", "任务正在排队或提交，暂不能删除记录", 409)
+        expected_hashes = json.loads(job["expected_hashes"]) if job["expected_hashes"] else []
+        downloader_action = "not_found"
+        if expected_hashes:
+            config = store.settings()
+            if config.qb_url != job["qb_url"]:
+                raise AppError(
+                    "DOWNLOADER_CHANGED",
+                    "下载器地址已变更，无法联动删除原下载器中的任务与文件；请改用仅删除提交记录",
+                    409,
+                )
+            client = None
+            try:
+                client = QbClient(config)
+                client.connect()
+                found = client.find(set(expected_hashes))
+                if found:
+                    target_hash = str(found.get("hash") or job["info_hash"] or expected_hashes[0])
+                    client.delete(target_hash, delete_files=True)
+                    downloader_action = "deleted"
+            finally:
+                if client:
+                    client.close()
+        store.delete_job(job_id)
+        return Response(status_code=204, headers={"X-Downloader-Action": downloader_action})
 
     @application.get(
         "/api/v1/downloads",

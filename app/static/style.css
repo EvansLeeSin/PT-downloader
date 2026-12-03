@@ -1542,6 +1542,120 @@ dialog[open]::backdrop {
 .confirm-body .actions {
   justify-content: flex-end;
 }
+#delete-job-dialog,
+#token-edit-dialog {
+  max-width: 520px;
+}
+#delete-job-form h2,
+#token-edit-form h2 {
+  font-size: 18px;
+  margin-bottom: 14px;
+}
+#delete-job-name {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+#delete-job-path {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.delete-mode-picker {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+.mode-card {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--field);
+  cursor: pointer;
+  transition:
+    border-color 140ms,
+    background-color 140ms;
+}
+.mode-card:hover:not(.is-disabled) {
+  background: var(--raised);
+}
+.mode-card input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.mode-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.mode-card-body strong {
+  font-size: 14px;
+  color: var(--text);
+}
+.mode-card:has(input:checked) {
+  border-color: var(--mint);
+  background: var(--selected);
+}
+.mode-card-danger:has(input:checked) {
+  border-color: var(--rose);
+  background: var(--rose-bg);
+}
+.mode-card-danger:has(input:checked) strong,
+.mode-card-danger:has(input:checked) .muted {
+  color: var(--rose-text);
+}
+.mode-card.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.delete-files-guard {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--rose-line);
+  border-radius: var(--radius-control);
+  background: var(--rose-bg);
+  color: var(--rose-text);
+  font-size: 13px;
+}
+.delete-files-guard p {
+  margin: 0 0 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.delete-files-guard label.check {
+  color: var(--rose-text);
+  white-space: normal;
+  align-items: flex-start;
+}
+.delete-files-guard input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--rose);
+}
+#delete-job-form .actions,
+#token-edit-form .actions {
+  margin-top: 18px;
+  justify-content: flex-end;
+}
+#token-edit-meta {
+  margin-bottom: 14px;
+}
+#token-edit-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+.token-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
 
 /* ---------- Stackable Toasts ---------- */
 .toast-stack {
@@ -2916,7 +3030,9 @@ body:has(#job-mobile-dialog[open]) {
     border-radius: 16px 16px 0 0;
   }
   #download-dialog .actions button,
-  #confirm-dialog .actions button {
+  #confirm-dialog .actions button,
+  #delete-job-dialog .actions button,
+  #token-edit-dialog .actions button {
     flex: 1;
     min-height: 44px;
   }

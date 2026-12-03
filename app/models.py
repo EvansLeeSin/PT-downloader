@@ -143,6 +143,10 @@ class TokenCreate(StrictModel):
     expires_in_days: int = Field(default=30, ge=1, le=365)
 
 
+class TokenUpdate(StrictModel):
+    scopes: list[Scope] = Field(min_length=1, max_length=4)
+
+
 class DownloadCreate(StrictModel):
     torrent_id: str = Field(pattern=RESOURCE_ID_PATTERN)
     location_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,64}$")

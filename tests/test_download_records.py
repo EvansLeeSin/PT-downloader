@@ -252,3 +252,82 @@ def test_download_eta(torrent, expected):
     from app.service import public_download_status
 
     assert public_download_status(torrent)["eta"] == expected
+
+
+@pytest.mark.parametrize("status", ["added", "exists", "uncertain"])
+@pytest.mark.parametrize("use_token", [False, True])
+def test_delete_with_files_removes_qb_torrent_and_record(
+    configured, monkeypatch, status, use_token
+):
+    job = make_job(
+        configured, key=f"del-{status}-{use_token}", status=status, hashes=["a" * 40, "b" * 64]
+    )
+    qb = MagicMock()
+    qb.find.return_value = {"hash": "b" * 64, "save_path": "/downloads"}
+    monkeypatch.setattr("app.main.QbClient", lambda config: qb)
+    headers = {}
+    if use_token:
+        token = api_token(configured, ["downloads:delete"])
+        configured.cookies.clear()
+        headers = {"Authorization": "Bearer " + token["token"]}
+    response = configured.delete(
+        f"/api/v1/downloads/{job['id']}?delete_files=true", headers=headers
+    )
+    assert response.status_code == 204
+    assert response.headers["x-downloader-action"] == "deleted"
+    qb.connect.assert_called_once()
+    qb.find.assert_called_once_with({"a" * 40, "b" * 64})
+    qb.delete.assert_called_once_with("b" * 64, delete_files=True)
+    qb.close.assert_called_once()
+    with pytest.raises(AppError) as error:
+        configured.app.state.store.job(job["id"])
+    assert error.value.code == "JOB_NOT_FOUND"
+
+
+def test_delete_with_files_handles_missing_qb_torrent_idempotently(configured, monkeypatch):
+    job = make_job(configured, key="del-missing", status="added", hashes=["a" * 40])
+    qb = MagicMock()
+    qb.find.return_value = None
+    monkeypatch.setattr("app.main.QbClient", lambda config: qb)
+    response = configured.delete(f"/api/v1/downloads/{job['id']}?delete_files=true")
+    assert response.status_code == 204
+    assert response.headers["x-downloader-action"] == "not_found"
+    qb.delete.assert_not_called()
+    assert configured.get(f"/api/v1/downloads/{job['id']}").status_code == 404
+
+
+def test_delete_with_files_preserves_record_when_qb_fails_or_changed(configured, monkeypatch):
+    job = make_job(configured, key="del-fail", status="added", hashes=["a" * 40])
+    qb = MagicMock()
+    qb.find.return_value = {"hash": "a" * 40}
+    qb.delete.side_effect = AppError("DOWNLOADER_DELETE_FAILED", "删除失败", 502)
+    monkeypatch.setattr("app.main.QbClient", lambda config: qb)
+    failed = configured.delete(f"/api/v1/downloads/{job['id']}?delete_files=true")
+    assert failed.status_code == 502
+    assert configured.app.state.store.job(job["id"])["id"] == job["id"]
+
+    with configured.app.state.store.connect(write=True) as con:
+        con.execute("UPDATE jobs SET qb_url='http://other-qb.test' WHERE id=?", (job["id"],))
+    changed = configured.delete(f"/api/v1/downloads/{job['id']}?delete_files=true")
+    assert changed.status_code == 409
+    assert changed.json()["error"]["code"] == "DOWNLOADER_CHANGED"
+    assert configured.app.state.store.job(job["id"])["id"] == job["id"]
+
+
+def test_delete_with_files_blocks_active_and_unauthorized_tokens(configured, monkeypatch):
+    queued = make_job(configured, key="del-queued", status="queued", hashes=["a" * 40])
+    qb = MagicMock()
+    monkeypatch.setattr("app.main.QbClient", qb)
+    active = configured.delete(f"/api/v1/downloads/{queued['id']}?delete_files=true")
+    assert active.status_code == 409
+    assert active.json()["error"]["code"] == "JOB_ACTIVE"
+    qb.assert_not_called()
+
+    added = make_job(configured, key="del-no-scope", status="added", hashes=["a" * 40])
+    token = api_token(configured, ["downloads:read", "downloads:create"])
+    forbidden = configured.delete(
+        f"/api/v1/downloads/{added['id']}?delete_files=true",
+        headers={"Authorization": "Bearer " + token["token"]},
+    )
+    assert forbidden.status_code == 403
+    qb.assert_not_called()

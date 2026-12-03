@@ -13,12 +13,15 @@ from app.errors import AppError
 from app.models import Settings
 
 
+@pytest.mark.parametrize("method", ["add", "delete"])
 @pytest.mark.parametrize("namespace", ["torrents", APINames.Torrents])
-def test_sdk_never_retries_add_even_after_transport_error(namespace):
+def test_sdk_never_retries_add_or_delete_even_after_transport_error(namespace, method):
     client = SingleSubmitClient(host="http://qb.test:8080", HTTPADAPTER_ARGS={"max_retries": 0})
     client._request = MagicMock(side_effect=requests.exceptions.ReadTimeout("lost response"))
     with pytest.raises(requests.exceptions.ReadTimeout):
-        client._request_manager("post", namespace, "add", version_introduced="", version_removed="")
+        client._request_manager(
+            "post", namespace, method, version_introduced="", version_removed=""
+        )
     client._request.assert_called_once()
 
 
@@ -142,5 +145,22 @@ def test_batch_lookup_does_not_leak_transport_details():
             client.find_many({"a" * 40})
         assert error.value.code == "DOWNLOADER_QUERY_FAILED"
         assert "private-password" not in str(error.value)
+    finally:
+        client.close()
+
+
+def test_delete_calls_sdk_and_masks_errors():
+    client = QbClient(Settings(qb_url="http://qb.test"))
+    client.client.torrents_delete = MagicMock()
+    try:
+        client.delete("a" * 40, delete_files=True)
+        client.client.torrents_delete.assert_called_once_with(
+            delete_files=True, torrent_hashes="a" * 40
+        )
+        client.client.torrents_delete.side_effect = RuntimeError("qb-secret-token")
+        with pytest.raises(AppError) as error:
+            client.delete("a" * 40, delete_files=True)
+        assert error.value.code == "DOWNLOADER_DELETE_FAILED"
+        assert "qb-secret-token" not in str(error.value)
     finally:
         client.close()

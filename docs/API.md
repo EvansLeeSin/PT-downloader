@@ -15,9 +15,9 @@ Authorization: Bearer mtd_...
 | `search:read` | 搜索、资源详情 |
 | `downloads:read` | 目录列表、提交记录、实时状态 |
 | `downloads:create` | 添加下载 |
-| `downloads:delete` | 删除本应用提交记录，不删除下载器任务或文件 |
+| `downloads:delete` | 删除提交记录，并支持联动删除 qBittorrent 任务及本地文件（`?delete_files=true`） |
 
-检索和下载的完整流程一般需要前三个权限。删除记录独立授权，网页创建令牌时默认不勾选；旧令牌不会自动获得此权限。没有“下载创建”权限的助手无法添加任务。令牌默认 30 天有效，可配置 1–365 天，管理员可以撤销。不要把令牌放在 URL 参数中。
+检索和下载的完整流程一般需要前三个权限。删除权限独立授权，网页创建令牌时默认不勾选；管理员也可在网页“API 令牌”中直接编辑有效令牌的权限范围，修改立即生效且无需重新生成令牌。令牌默认 30 天有效，可配置 1–365 天，管理员可以撤销。不要把令牌放在 URL 参数中。
 
 管理员浏览器使用 HttpOnly、SameSite=Strict 会话 Cookie；写请求校验同源 Origin（经 HTTPS 反向代理或 Cloudflare Tunnel 访问时，将浏览器访问地址配置到 `APP_TRUSTED_ORIGINS`）。管理接口不接受 API 令牌。API 调用不依赖 Cookie，也不要求 Origin。无跨域浏览器 CORS 开放；外部 AI 应通过服务端 HTTP 工具调用。
 
@@ -203,18 +203,19 @@ GET /downloads?limit=20&offset=0
 GET /downloads?limit=50&offset=0&include_live=true
 ```
 
-## 7. 删除提交记录
+## 7. 删除提交记录（支持联动删除 qBittorrent 任务与本地文件）
 
 ```http
-DELETE /downloads/f8b91e3b0e194ef6a4468e5b21798dea
+DELETE /downloads/f8b91e3b0e194ef6a4468e5b21798dea?delete_files=false
 Authorization: Bearer mtd_...
 ```
 
-需要 `downloads:delete` 权限或管理员会话，成功返回 **204**，没有响应正文。
+需要 `downloads:delete` 权限或管理员会话，成功返回 **204**，没有响应正文，并在响应头 `X-Downloader-Action` 中指示下载器侧处理结果（`skipped` / `deleted` / `not_found`）。
 
-- **只清理本应用记录，不删除、停止或更改 qBittorrent 任务，也不删除文件。**
+- **`delete_files=false`（默认）**：仅清理本应用提交记录，不连接也不修改 qBittorrent 任务或文件（`X-Downloader-Action: skipped`）。
+- **`delete_files=true`**：先按记录保存的 hash 在 qBittorrent 中查找对应任务并永久删除任务与本地文件（`X-Downloader-Action: deleted`），再软删应用提交记录；若下载器中已找不到该任务则仍清理记录（`X-Downloader-Action: not_found`）；若下载器连接或删除失败返回 `502` 且保留提交记录以便重试；若应用已切换过 qBittorrent 地址则返回 `409 DOWNLOADER_CHANGED`。
 - `queued` / `processing` 期间返回 `409 JOB_ACTIVE`，不可借删除操作取消队列或打断正在提交的任务。
-- `uncertain` 可删除，但删除不代表任务没有提交成功；请先核对下载器。
+- `exists`（提交前已存在）与 `uncertain` 记录均允许联动删除，请务必先确认避免误删原有保种文件。
 - 删除后详情返回 `404 JOB_NOT_FOUND`，再次删除也返回 404。
 - 内部保留幂等凭据，防止旧请求重放产生新下载。同一身份用已删除记录的原幂等键及原请求重试会返回 **409 `JOB_DELETED`**；不会恢复记录或重新入队。
 - 与读取范围相同，这是单用户应用的共享记录清理权限；授予令牌该权限即可删除其他令牌创建的可见记录。
