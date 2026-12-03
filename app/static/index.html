@@ -31,22 +31,64 @@
         </div>
       </div>
       <div class="header-actions">
-        <label class="theme-control" for="theme-select"
-          >外观
-          <select id="theme-select">
-            <option value="dark">深色</option>
-            <option value="light">浅色</option>
-            <option value="system">跟随系统</option>
-          </select>
-        </label>
+        <div
+          id="theme-switcher"
+          class="theme-switcher"
+          role="radiogroup"
+          aria-label="切换外观"
+          data-active="dark"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked="true"
+            aria-label="深色外观"
+            title="深色"
+            data-theme-value="dark"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked="false"
+            aria-label="浅色外观"
+            title="浅色"
+            data-theme-value="light"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path
+                d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked="false"
+            aria-label="跟随系统"
+            title="跟随系统"
+            data-theme-value="system"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="12" rx="2" />
+              <path d="M8 20h8M12 16v4" />
+            </svg>
+          </button>
+        </div>
         <a href="/docs" target="_blank" rel="noopener">API 文档 ↗</a>
         <button id="logout" class="quiet" type="button">退出登录</button>
       </div>
     </header>
-    <div id="notice" role="status" hidden>
-      <span id="notice-text"></span>
-      <button id="notice-close" type="button" aria-label="关闭提示" title="关闭">×</button>
-    </div>
+    <div
+      id="notice"
+      class="toast-stack"
+      role="region"
+      aria-label="操作通知"
+    ></div>
     <main>
       <section id="login-panel" class="card" hidden>
         <span class="signal signal-large" aria-hidden="true"
@@ -110,43 +152,87 @@
           <ol id="setup-steps"></ol>
         </section>
         <section id="search-panel" class="tab-panel search-panel">
-          <form id="search-form" class="search-bar">
-            <div class="search-field">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="10.5" cy="10.5" r="6" />
-                <path d="m15 15 5 5" />
-              </svg>
-              <input
-                name="keyword"
-                placeholder="资源名称 / IMDb ID / #资源ID / 详情链接"
-                maxlength="200"
-                required
-                aria-label="搜索关键词"
-                aria-keyshortcuts="/ Control+K Meta+K"
-                autocomplete="off"
-              /><button
-                type="button"
-                id="search-clear"
-                class="search-clear quiet"
-                aria-label="清空搜索词"
-                title="清空"
-                hidden
-              >×</button
-              ><kbd title="按 / 或 Ctrl+K 聚焦搜索">/</kbd>
+          <form id="search-form" class="search-command">
+            <div class="search-primary">
+              <div class="search-field">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="10.5" cy="10.5" r="6" />
+                  <path d="m15 15 5 5" />
+                </svg>
+                <input
+                  name="keyword"
+                  placeholder="资源名称 / IMDb ID / #资源ID / 详情链接"
+                  maxlength="200"
+                  required
+                  aria-label="搜索关键词"
+                  aria-keyshortcuts="/ Control+K Meta+K"
+                  autocomplete="off"
+                /><button
+                  type="button"
+                  id="search-clear"
+                  class="search-clear quiet"
+                  aria-label="清空搜索词"
+                  title="清空"
+                  hidden
+                >
+                  ×
+                </button
+                ><kbd title="按 / 或 Ctrl+K 聚焦搜索">/</kbd>
+              </div>
+              <button type="submit" class="search-submit">搜索</button>
             </div>
-            <select name="site" aria-label="搜索站点">
-              <option value="mteam">M-Team</option>
-              <option value="pttime">PTTime</option></select
-            ><select name="mode" aria-label="搜索范围">
-              <option value="normal">综合</option>
-              <option value="adult">成人</option></select
-            ><label class="check free-toggle"
-              ><input type="checkbox" name="free_only" />站点免费筛选</label
-            ><button type="submit">搜索</button>
+            <div class="search-controls">
+              <fieldset class="segmented" aria-label="搜索站点">
+                <legend class="visually-hidden">搜索站点</legend>
+                <label class="seg-option">
+                  <input type="radio" name="site" value="mteam" checked />
+                  <span class="seg-label"
+                    ><i class="site-dot" data-site-dot="mteam" aria-hidden="true"></i
+                    ><span>M-Team</span></span
+                  >
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="site" value="pttime" />
+                  <span class="seg-label"
+                    ><i class="site-dot" data-site-dot="pttime" aria-hidden="true"></i
+                    ><span>PTTime</span></span
+                  >
+                </label>
+              </fieldset>
+              <fieldset class="segmented" aria-label="搜索范围">
+                <legend class="visually-hidden">搜索范围</legend>
+                <label class="seg-option">
+                  <input type="radio" name="mode" value="normal" checked />
+                  <span class="seg-label">综合</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="mode" value="adult" />
+                  <span class="seg-label">成人</span>
+                </label>
+              </fieldset>
+              <label class="check free-toggle">
+                <input type="checkbox" name="free_only" />
+                <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M13 2 4.5 13.5H12L11 22l8.5-11.5H12L13 2Z" />
+                </svg>
+                <span>站点免费筛选</span>
+              </label>
+              <p class="muted search-hint">
+                每次检索一个站点，优惠以站点实时状态为准
+              </p>
+            </div>
           </form>
-          <p class="muted search-hint">
-            每次检索一个站点，综合与成人分区分别检索。站点优惠可能变化，提交前请核对。
-          </p>
+          <div id="recent-searches" class="recent-searches" hidden>
+            <span class="recent-label muted">最近搜索</span>
+            <div id="recent-chips" class="recent-chips"></div>
+            <button
+              type="button"
+              id="clear-recent"
+              class="quiet recent-clear"
+            >
+              清除
+            </button>
+          </div>
           <p id="search-feedback" class="muted" role="status" hidden></p>
           <div class="table-wrap">
             <table class="results-table">
@@ -154,17 +240,26 @@
                 <tr>
                   <th>资源</th>
                   <th class="num" aria-sort="none">
-                    <button type="button" class="sort-btn" data-sort="size_bytes">
+                    <button
+                      type="button"
+                      class="sort-btn"
+                      data-sort="size_bytes"
+                    >
                       大小 <span class="sort-indicator" aria-hidden="true"></span>
                     </button>
                   </th>
                   <th aria-sort="none">
                     <button type="button" class="sort-btn" data-sort="seeders">
-                      做种 / 下载 <span class="sort-indicator" aria-hidden="true"></span>
+                      做种 / 下载
+                      <span class="sort-indicator" aria-hidden="true"></span>
                     </button>
                   </th>
                   <th aria-sort="none">
-                    <button type="button" class="sort-btn" data-sort="promotion">
+                    <button
+                      type="button"
+                      class="sort-btn"
+                      data-sort="promotion"
+                    >
                       优惠 <span class="sort-indicator" aria-hidden="true"></span>
                     </button>
                   </th>
@@ -173,8 +268,42 @@
               </thead>
               <tbody id="results">
                 <tr>
-                  <td colspan="5" class="muted empty-state">
-                    输入关键词开始搜索
+                  <td colspan="5" class="empty-state">
+                    <div class="empty-hero">
+                      <span class="empty-emblem" aria-hidden="true">
+                        <svg viewBox="0 0 24 24">
+                          <circle cx="11" cy="11" r="6.5" />
+                          <path d="m16 16 4.5 4.5M8.5 11h5M11 8.5v5" />
+                        </svg>
+                      </span>
+                      <p class="empty-title">输入关键词开始检索资源</p>
+                      <p class="muted empty-sub">
+                        支持片名关键词、IMDb 编号、站内资源 ID 或完整详情页链接
+                      </p>
+                      <div class="empty-examples">
+                        <button
+                          type="button"
+                          class="example-chip secondary"
+                          data-example="tt0816692"
+                        >
+                          IMDb · tt0816692
+                        </button>
+                        <button
+                          type="button"
+                          class="example-chip secondary"
+                          data-example="#123456"
+                        >
+                          资源 ID · #123456
+                        </button>
+                        <button
+                          type="button"
+                          class="example-chip secondary"
+                          data-example="4K HDR"
+                        >
+                          画质 · 4K HDR
+                        </button>
+                      </div>
+                    </div>
                   </td>
                 </tr>
               </tbody>
@@ -187,6 +316,48 @@
           </div>
         </section>
         <section id="jobs-panel" class="tab-panel" hidden>
+          <div
+            id="jobs-telemetry"
+            class="telemetry-strip"
+            aria-label="实时下载概览"
+          >
+            <div class="telemetry-card" id="metric-dl-card">
+              <span class="telemetry-label">
+                <i class="pulse-dot" aria-hidden="true"></i>实时下载
+              </span>
+              <strong id="metric-dl" class="telemetry-value num">0 B/s</strong>
+              <span id="metric-dl-sub" class="telemetry-sub muted"
+                >当前范围聚合</span
+              >
+            </div>
+            <div class="telemetry-card" id="metric-ul-card">
+              <span class="telemetry-label">实时上传</span>
+              <strong id="metric-ul" class="telemetry-value num">0 B/s</strong>
+              <span id="metric-ul-sub" class="telemetry-sub muted"
+                >做种吞吐</span
+              >
+            </div>
+            <div class="telemetry-card">
+              <span class="telemetry-label">进行中任务</span>
+              <strong id="metric-active" class="telemetry-value num">0</strong>
+              <span id="metric-remaining" class="telemetry-sub muted num"
+                >剩余 0 B</span
+              >
+            </div>
+            <button
+              type="button"
+              class="telemetry-card telemetry-action"
+              id="metric-attention-card"
+            >
+              <span class="telemetry-label">需关注</span>
+              <strong id="metric-attention" class="telemetry-value num"
+                >0</strong
+              >
+              <span id="metric-attention-sub" class="telemetry-sub muted"
+                >全部状态正常</span
+              >
+            </button>
+          </div>
           <div id="jobs-workspace" class="jobs-workspace">
             <div id="jobs-main" class="card jobs-main">
               <div class="section-title">
@@ -194,7 +365,14 @@
                   <h2>提交记录</h2>
                   <p class="muted">追踪提交结果与实际下载状态</p>
                 </div>
-                <button id="refresh-jobs" class="secondary">刷新</button>
+                <button id="refresh-jobs" class="secondary" type="button">
+                  <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5M20 4v4.5h-4.5"
+                    />
+                  </svg>
+                  <span>刷新</span>
+                </button>
               </div>
               <div class="jobs-toolbar">
                 <div
@@ -252,17 +430,26 @@
                 </table>
               </div>
               <div id="jobs-empty" class="empty-state" hidden>
-                <p id="jobs-empty-text">还没有提交记录</p>
-                <button id="jobs-search" class="secondary" type="button">
-                  去搜索资源</button
-                ><button
-                  id="jobs-clear-filter"
-                  class="secondary"
-                  type="button"
-                  hidden
-                >
-                  查看全部
-                </button>
+                <div class="empty-hero compact">
+                  <span class="empty-emblem" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <path d="M12 4v11m-5-5 5 5 5-5M5 20h14" />
+                    </svg>
+                  </span>
+                  <p id="jobs-empty-text" class="empty-title">还没有提交记录</p>
+                  <div class="empty-examples">
+                    <button id="jobs-search" class="secondary" type="button">
+                      去搜索资源</button
+                    ><button
+                      id="jobs-clear-filter"
+                      class="secondary"
+                      type="button"
+                      hidden
+                    >
+                      查看全部
+                    </button>
+                  </div>
+                </div>
               </div>
               <div class="jobs-pagination">
                 <p id="jobs-count" class="muted"></p>
@@ -309,6 +496,10 @@
             <p class="muted">
               密钥与密码加密保存，不会回显。留空保留已有值，或点击“清空已保存”移除凭据。更换前请等待排队任务处理完。
             </p>
+            <div id="settings-skeleton" class="settings-skeleton" hidden>
+              <div class="skeleton-box"></div>
+              <div class="skeleton-box"></div>
+            </div>
             <form id="settings-form" class="settings-form">
               <div class="settings-sites">
                 <fieldset class="form-group service-card">
@@ -321,7 +512,11 @@
                         >未测试</span
                       >
                     </div>
-                    <button type="button" id="test-mteam" class="secondary test-btn">
+                    <button
+                      type="button"
+                      id="test-mteam"
+                      class="secondary test-btn"
+                    >
                       测试连接
                     </button>
                   </div>
@@ -359,7 +554,9 @@
                         title="显示 / 隐藏"
                       >
                         <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+                          <path
+                            d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"
+                          />
                           <circle cx="12" cy="12" r="3" />
                         </svg>
                       </button>
@@ -376,7 +573,11 @@
                         >未测试</span
                       >
                     </div>
-                    <button type="button" id="test-pttime" class="secondary test-btn">
+                    <button
+                      type="button"
+                      id="test-pttime"
+                      class="secondary test-btn"
+                    >
                       测试连接
                     </button>
                   </div>
@@ -412,7 +613,9 @@
                         title="显示 / 隐藏"
                       >
                         <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+                          <path
+                            d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"
+                          />
                           <circle cx="12" cy="12" r="3" />
                         </svg>
                       </button>
@@ -447,7 +650,9 @@
                         title="显示 / 隐藏"
                       >
                         <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+                          <path
+                            d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"
+                          />
                           <circle cx="12" cy="12" r="3" />
                         </svg>
                       </button>
@@ -518,15 +723,20 @@
                         title="显示 / 隐藏"
                       >
                         <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+                          <path
+                            d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"
+                          />
                           <circle cx="12" cy="12" r="3" />
                         </svg>
                       </button>
                     </div>
                   </div>
-                  <label class="check full"
-                    ><input name="qb_verify_tls" type="checkbox" />验证
-                    qBittorrent HTTPS 证书（推荐）</label
+                  <label class="switch full"
+                    ><input name="qb_verify_tls" type="checkbox" /><span
+                      class="switch-track"
+                      aria-hidden="true"
+                    ></span
+                    ><span>验证 qBittorrent HTTPS 证书（推荐）</span></label
                   >
                 </div>
               </fieldset>
@@ -545,7 +755,10 @@
             <div class="section-title">
               <h2>保存目录预设</h2>
               <button id="add-location" class="secondary" type="button">
-                添加目录
+                <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                <span>添加目录</span>
               </button>
             </div>
             <p id="locations-dirty" class="unsaved" role="status" hidden>
@@ -593,33 +806,66 @@
             /></label>
             <fieldset class="scopes">
               <legend>权限</legend>
-              <label class="check"
-                ><input
-                  type="checkbox"
-                  name="scopes"
-                  value="search:read"
-                  checked
-                />搜索资源</label
-              ><label class="check"
-                ><input
-                  type="checkbox"
-                  name="scopes"
-                  value="downloads:read"
-                  checked
-                />目录与状态查询</label
-              ><label class="check"
-                ><input
-                  type="checkbox"
-                  name="scopes"
-                  value="downloads:create"
-                />添加下载</label
-              ><label class="check"
-                ><input
-                  type="checkbox"
-                  name="scopes"
-                  value="downloads:delete"
-                />删除提交记录（不删除文件）</label
-              >
+              <div class="scope-grid">
+                <label class="scope-card">
+                  <input
+                    type="checkbox"
+                    name="scopes"
+                    value="search:read"
+                    checked
+                  />
+                  <span class="scope-card-body">
+                    <span class="scope-card-head">
+                      <strong>搜索资源</strong>
+                      <span class="badge scope-read">只读</span>
+                    </span>
+                    <span class="muted">检索站点资源与查看详情</span>
+                  </span>
+                </label>
+                <label class="scope-card">
+                  <input
+                    type="checkbox"
+                    name="scopes"
+                    value="downloads:read"
+                    checked
+                  />
+                  <span class="scope-card-body">
+                    <span class="scope-card-head">
+                      <strong>目录与状态查询</strong>
+                      <span class="badge scope-read">只读</span>
+                    </span>
+                    <span class="muted">查看保存目录与任务下载进度</span>
+                  </span>
+                </label>
+                <label class="scope-card">
+                  <input
+                    type="checkbox"
+                    name="scopes"
+                    value="downloads:create"
+                  />
+                  <span class="scope-card-body">
+                    <span class="scope-card-head">
+                      <strong>添加下载</strong>
+                      <span class="badge scope-write">写入</span>
+                    </span>
+                    <span class="muted">向 qBittorrent 提交新下载任务</span>
+                  </span>
+                </label>
+                <label class="scope-card">
+                  <input
+                    type="checkbox"
+                    name="scopes"
+                    value="downloads:delete"
+                  />
+                  <span class="scope-card-body">
+                    <span class="scope-card-head">
+                      <strong>删除提交记录</strong>
+                      <span class="badge scope-danger">删除</span>
+                    </span>
+                    <span class="muted">仅清理应用记录，不删文件</span>
+                  </span>
+                </label>
+              </div>
             </fieldset>
             <button type="submit">创建令牌</button>
           </form>
@@ -629,7 +875,13 @@
             </p>
             <pre id="new-token" hidden></pre>
             <button id="copy-token" type="button" class="secondary">
-              复制令牌</button
+              <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="9" y="9" width="11" height="11" rx="2" />
+                <path
+                  d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+                />
+              </svg>
+              <span>复制令牌</span></button
             ><span id="copy-feedback" class="muted" role="status"></span>
           </div>
           <div id="token-list"></div>
@@ -640,11 +892,30 @@
     <dialog id="download-dialog" aria-labelledby="download-heading">
       <form id="download-form">
         <h2 id="download-heading">添加下载</h2>
-        <p id="download-title"></p>
-        <p id="download-summary" class="muted"></p>
-        <label>保存目录<select name="location_id" required></select></label
-        ><label class="check"
-          ><input type="checkbox" name="start_paused" />添加后暂停</label
+        <div class="download-preview">
+          <p id="download-title"></p>
+          <div id="download-summary" class="download-meta"></div>
+        </div>
+        <div class="field download-location-field">
+          <span class="field-label">保存目录</span>
+          <div
+            id="download-location-picker"
+            class="location-picker"
+            role="radiogroup"
+            aria-label="选择保存目录"
+          ></div>
+          <select
+            name="location_id"
+            aria-label="保存目录"
+            required
+          ></select>
+        </div>
+        <label class="switch"
+          ><input type="checkbox" name="start_paused" /><span
+            class="switch-track"
+            aria-hidden="true"
+          ></span
+          ><span>添加后暂停</span></label
         >
         <p class="muted">
           仅添加任务，不会修改已有同种任务。网络异常后可用同一次操作重试。

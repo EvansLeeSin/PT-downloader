@@ -2,35 +2,39 @@ import assert from "node:assert/strict";
 
 export async function checkThemePreference(page) {
   const theme = () => page.locator("html").getAttribute("data-theme");
+  const activeChoice = () =>
+    page.locator("#theme-switcher").getAttribute("data-active");
+  const pickTheme = (target, value) =>
+    target.locator(`#theme-switcher [data-theme-value="${value}"]`).click();
   // Without a stored choice the app starts dark, even on a light system.
   await page.emulateMedia({ colorScheme: "light" });
   await page.waitForFunction(
     () => document.documentElement.dataset.theme === "dark",
   );
-  assert.equal(await page.locator("#theme-select").inputValue(), "dark");
+  assert.equal(await activeChoice(), "dark");
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.locator("#theme-select").selectOption("light");
+  await pickTheme(page, "light");
   assert.equal(await theme(), "light");
   await page.reload();
   assert.equal(await theme(), "light");
-  assert.equal(await page.locator("#theme-select").inputValue(), "light");
+  assert.equal(await activeChoice(), "light");
   const other = await page.context().newPage();
   await other.goto("http://127.0.0.1:18088");
-  await other.locator("#theme-select").selectOption("dark");
+  await pickTheme(other, "dark");
   await page.waitForFunction(
     () => document.documentElement.dataset.theme === "dark",
   );
   await page.emulateMedia({ colorScheme: "light" });
   assert.equal(await theme(), "dark");
   await other.close();
-  await page.locator("#theme-select").selectOption("system");
+  await pickTheme(page, "system");
   assert.equal(await theme(), "light");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(
     () => document.documentElement.dataset.theme === "dark",
   );
   await page.screenshot({ path: "/tmp/mteam-dark-login.png", fullPage: true });
-  await page.locator("#theme-select").selectOption("light");
+  await pickTheme(page, "light");
   // Storage denial must not break initialization or theme switching.
   const restricted = await page
     .context()
@@ -48,7 +52,7 @@ export async function checkThemePreference(page) {
       await isolated.locator("html").getAttribute("data-theme"),
       "dark",
     );
-    await isolated.locator("#theme-select").selectOption("light");
+    await pickTheme(isolated, "light");
     assert.equal(
       await isolated.locator("html").getAttribute("data-theme"),
       "light",

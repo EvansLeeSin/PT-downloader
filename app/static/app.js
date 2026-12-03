@@ -7,12 +7,13 @@ const uniqueId = () =>
   ).join("");
 const VALID_TABS = ["search", "jobs", "settings", "tokens"];
 const SITE_STORAGE_KEY = "mtd-site";
+const RECENT_STORAGE_KEY = "mtd-recent-searches";
+const MAX_RECENT_SEARCHES = 6;
 let searchState = null;
 let lastSearchResult = null;
 let searchSort = { field: null, dir: "desc" };
 let page = 1;
 let selection = null;
-let noticeTimer;
 let searchLoading = false;
 let highlightedJobId = null;
 let pendingHighlight = false;
@@ -172,13 +173,55 @@ function technicalDetails(data) {
   );
   return details;
 }
+function svgEl(tag, attrs = {}) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs))
+    node.setAttribute(key, String(value));
+  return node;
+}
+function createIcon(kind) {
+  const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  if (kind === "check") {
+    svg.append(svgEl("path", { d: "M5 13l4 4L19 7" }));
+  } else if (kind === "alert") {
+    svg.append(
+      svgEl("circle", { cx: 12, cy: 12, r: 9 }),
+      svgEl("path", { d: "M12 8v5M12 16.5h.01" }),
+    );
+  } else if (kind === "copy") {
+    svg.append(
+      svgEl("rect", { x: 9, y: 9, width: 11, height: 11, rx: 2 }),
+      svgEl("path", {
+        d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1",
+      }),
+    );
+  } else if (kind === "check-circle") {
+    svg.append(
+      svgEl("circle", { cx: 12, cy: 12, r: 9 }),
+      svgEl("path", { d: "M8.5 12.5 11 15l4.5-5" }),
+    );
+  }
+  return svg;
+}
+function setRadio(form, name, value) {
+  const inputs = form.querySelectorAll(`input[name="${name}"]`);
+  for (const input of inputs) input.checked = input.value === value;
+}
 function updateSiteOptions() {
-  const select = $("#search-form").elements.site;
-  if (!select) return;
-  for (const option of select.options) {
-    const base = siteNames[option.value] || option.value;
-    const configured = configuredSites[option.value];
-    option.textContent = configured === false ? `${base}（未配置）` : base;
+  const form = $("#search-form");
+  if (!form) return;
+  for (const [site, label] of Object.entries(siteNames)) {
+    const dot = form.querySelector(`[data-site-dot="${site}"]`);
+    const option = dot?.closest(".seg-option");
+    const configured = configuredSites[site];
+    if (dot) dot.classList.toggle("is-ready", configured === true);
+    if (option)
+      option.title =
+        configured === true
+          ? `${label} · 已配置`
+          : configured === false
+            ? `${label} · 尚未配置凭据`
+            : label;
   }
   let saved = null;
   try {
@@ -187,21 +230,118 @@ function updateSiteOptions() {
     // Ignore storage access errors in restricted contexts.
   }
   if (saved && Object.hasOwn(siteNames, saved)) {
-    select.value = saved;
+    setRadio(form, "site", saved);
   } else if (
     configuredSites.mteam === false &&
     configuredSites.pttime === true
   ) {
-    select.value = "pttime";
+    setRadio(form, "site", "pttime");
   }
 }
-$("#search-form").elements.site.addEventListener("change", (event) => {
+document
+  .querySelectorAll('#search-form input[name="site"]')
+  .forEach((input) =>
+    input.addEventListener("change", (event) => {
+      try {
+        localStorage.setItem(SITE_STORAGE_KEY, event.target.value);
+      } catch {
+        // Ignore storage errors.
+      }
+    }),
+  );
+
+// Recent search history persisted locally.
+function loadRecentSearches() {
   try {
-    localStorage.setItem(SITE_STORAGE_KEY, event.target.value);
+    const raw = localStorage.getItem(RECENT_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_RECENT_SEARCHES) : [];
   } catch {
-    // Ignore storage errors.
+    return [];
   }
+}
+function saveRecentSearches(items) {
+  try {
+    localStorage.setItem(
+      RECENT_STORAGE_KEY,
+      JSON.stringify(items.slice(0, MAX_RECENT_SEARCHES)),
+    );
+  } catch {
+    // Ignore storage restrictions.
+  }
+}
+function recordRecentSearch(criteria) {
+  if (!criteria?.keyword) return;
+  const entry = {
+    keyword: criteria.keyword,
+    site: criteria.site,
+    mode: criteria.mode,
+    free_only: Boolean(criteria.free_only),
+  };
+  const next = [
+    entry,
+    ...loadRecentSearches().filter(
+      (item) =>
+        !(
+          item.keyword === entry.keyword &&
+          item.site === entry.site &&
+          item.mode === entry.mode
+        ),
+    ),
+  ].slice(0, MAX_RECENT_SEARCHES);
+  saveRecentSearches(next);
+  renderRecentSearches();
+}
+function renderRecentSearches() {
+  const items = loadRecentSearches();
+  const wrap = $("#recent-searches");
+  const container = $("#recent-chips");
+  wrap.hidden = !items.length;
+  container.replaceChildren();
+  for (const item of items) {
+    const chip = element("span", undefined, "recent-chip");
+    const suffix =
+      item.mode === "adult"
+        ? ` · ${siteNames[item.site] || item.site}/成人`
+        : item.site === "pttime"
+          ? " · PTTime"
+          : "";
+    const run = element("button", `${item.keyword}${suffix}`, "recent-chip-run");
+    run.type = "button";
+    run.addEventListener("click", () => {
+      const form = $("#search-form");
+      form.elements.keyword.value = item.keyword;
+      setRadio(form, "site", item.site);
+      setRadio(form, "mode", item.mode);
+      form.elements.free_only.checked = Boolean(item.free_only);
+      syncSearchClear();
+      search(1, item).catch((err) => notice(err.message, true));
+    });
+    const del = element("button", "×", "recent-chip-del");
+    del.type = "button";
+    del.setAttribute("aria-label", `移除最近搜索 ${item.keyword}`);
+    del.addEventListener("click", () => {
+      saveRecentSearches(
+        loadRecentSearches().filter(
+          (entry) =>
+            !(
+              entry.keyword === item.keyword &&
+              entry.site === item.site &&
+              entry.mode === item.mode
+            ),
+        ),
+      );
+      renderRecentSearches();
+    });
+    chip.append(run, del);
+    container.append(chip);
+  }
+}
+$("#clear-recent").addEventListener("click", () => {
+  saveRecentSearches([]);
+  renderRecentSearches();
 });
+renderRecentSearches();
 async function loadSetupGuide() {
   const data = await api("/admin/settings");
   const mteam = Boolean(data.site_api_key_configured);
@@ -243,37 +383,56 @@ const statusNames = {
   uncertain: "待确认",
 };
 const NOTICE_MS = { info: 5000, error: 10000 };
-let noticeDelay = 0;
-function hideNotice() {
-  clearTimeout(noticeTimer);
-  $("#notice").hidden = true;
-}
-function scheduleNotice() {
-  clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(hideNotice, noticeDelay);
+const MAX_TOASTS = 3;
+function dismissToast(toast) {
+  if (!toast || toast.dataset.leaving === "1") return;
+  toast.dataset.leaving = "1";
+  clearTimeout(toast._timer);
+  toast.classList.add("is-leaving");
+  setTimeout(() => toast.remove(), 160);
 }
 function notice(message, error = false) {
-  const box = $("#notice");
-  $("#notice-text").textContent = message;
-  box.classList.toggle("error", error);
-  box.setAttribute("role", error ? "alert" : "status");
-  box.hidden = false;
-  // Errors stay a bit longer so they can be read, but never forever.
-  noticeDelay = error ? NOTICE_MS.error : NOTICE_MS.info;
-  if (!box.matches(":hover, :focus-within")) scheduleNotice();
-  else clearTimeout(noticeTimer);
+  const stack = $("#notice");
+  const delay = error ? NOTICE_MS.error : NOTICE_MS.info;
+  const toast = element("div", undefined, error ? "toast error" : "toast");
+  toast.setAttribute("role", error ? "alert" : "status");
+  toast.style.setProperty("--toast-ms", `${delay}ms`);
+  const icon = element("span", undefined, "toast-icon");
+  icon.append(createIcon(error ? "alert" : "check-circle"));
+  const text = element("span", message, "toast-text");
+  const close = element("button", "×", "toast-close");
+  close.type = "button";
+  close.setAttribute("aria-label", "关闭提示");
+  close.title = "关闭";
+  close.addEventListener("click", () => dismissToast(toast));
+  const bar = element("span", undefined, "toast-bar");
+  bar.setAttribute("aria-hidden", "true");
+  toast.append(icon, text, close, bar);
+  stack.append(toast);
+
+  // Cap stack height to avoid covering the workspace.
+  const active = [...stack.querySelectorAll(".toast:not(.is-leaving)")];
+  while (active.length > MAX_TOASTS) dismissToast(active.shift());
+
+  let remainingMs = delay;
+  let startedAt = Date.now();
+  const startTimer = () => {
+    clearTimeout(toast._timer);
+    startedAt = Date.now();
+    toast._timer = setTimeout(() => dismissToast(toast), remainingMs);
+  };
+  const pauseTimer = () => {
+    clearTimeout(toast._timer);
+    remainingMs = Math.max(400, remainingMs - (Date.now() - startedAt));
+  };
+  toast.addEventListener("mouseenter", pauseTimer);
+  toast.addEventListener("mouseleave", startTimer);
+  toast.addEventListener("focusin", pauseTimer);
+  toast.addEventListener("focusout", (event) => {
+    if (!toast.contains(event.relatedTarget)) startTimer();
+  });
+  startTimer();
 }
-// Pause while the user reads/selects the text; resume once they leave.
-$("#notice").addEventListener("mouseenter", () => clearTimeout(noticeTimer));
-$("#notice").addEventListener("mouseleave", () => {
-  if (!$("#notice").hidden) scheduleNotice();
-});
-$("#notice").addEventListener("focusin", () => clearTimeout(noticeTimer));
-$("#notice").addEventListener("focusout", (event) => {
-  if (!$("#notice").contains(event.relatedTarget) && !$("#notice").hidden)
-    scheduleNotice();
-});
-$("#notice-close").addEventListener("click", hideNotice);
 
 function formatValidationError(errorBody, status) {
   const base = errorBody?.message || `请求失败 (${status})`;
@@ -323,6 +482,7 @@ function showLogin() {
   jobsPage = 1;
   jobsFilter = "all";
   lastJobsUpdate = null;
+  updateTelemetry([], { all: 0, active: 0, attention: 0, completed: 0 });
   secretsToClear.clear();
   if (confirmResolve) finishConfirm(false);
   closeJobDetail(false);
@@ -698,6 +858,38 @@ function renderSearchResults(result) {
   labelCells($("#results"));
 }
 
+// Empty-state syntax example chips fill the search input.
+$("#results").addEventListener("click", (event) => {
+  const chip = event.target.closest(".example-chip[data-example]");
+  if (!chip) return;
+  keywordInput.value = chip.dataset.example;
+  syncSearchClear();
+  keywordInput.focus();
+  keywordInput.select();
+});
+function renderSearchSkeleton() {
+  const rows = [];
+  for (let i = 0; i < 5; i++) {
+    const row = element("tr", undefined, "skeleton-row");
+    const c1 = element("td");
+    c1.append(
+      element("span", undefined, "skeleton-line lg"),
+      element("span", undefined, "skeleton-line md"),
+    );
+    const c2 = element("td");
+    c2.append(element("span", undefined, "skeleton-line sm"));
+    const c3 = element("td");
+    c3.append(element("span", undefined, "skeleton-line sm"));
+    const c4 = element("td");
+    c4.append(element("span", undefined, "skeleton-line pill"));
+    const c5 = element("td");
+    c5.append(element("span", undefined, "skeleton-line pill"));
+    row.append(c1, c2, c3, c4, c5);
+    rows.push(row);
+  }
+  $("#results").replaceChildren(...rows);
+}
+
 formAction("#search-form", async (form) => {
   if (searchLoading) return;
   const criteria = {
@@ -717,6 +909,8 @@ async function search(targetPage = page, criteria = searchState) {
   submit.disabled = true;
   submit.textContent = "搜索中…";
   $("#results").setAttribute("aria-busy", "true");
+  const previousRows = !lastSearchResult ? [...$("#results").childNodes] : null;
+  if (previousRows) renderSearchSkeleton();
   feedback.hidden = false;
   feedback.classList.remove("error-text");
   feedback.textContent = "正在搜索，下面的已有结果将在完成后更新…";
@@ -731,12 +925,14 @@ async function search(targetPage = page, criteria = searchState) {
     page = result.page;
     searchState = criteria;
     lastSearchResult = result;
+    recordRecentSearch(criteria);
     renderSearchResults(result);
     feedback.textContent = `“${searchState.keyword}” · ${siteNames[searchState.site] || searchState.site} · ${searchState.mode === "adult" ? "成人" : "综合"}${searchState.free_only ? " · 免费筛选" : ""} · 本页 ${result.items.length} 条${Number.isFinite(result.total) ? ` / 共 ${result.total} 条` : ""}`;
     $("#page-label").textContent = `第 ${result.page} 页`;
     $("#prev-page").disabled = result.page <= 1;
     $("#next-page").disabled = !result.has_more;
   } catch (err) {
+    if (previousRows) $("#results").replaceChildren(...previousRows);
     feedback.textContent = `搜索失败：${err.message}。下方保留上次结果，请重试。`;
     feedback.classList.add("error-text");
     $("#prev-page").disabled = !searchState || page <= 1;
@@ -763,17 +959,47 @@ for (const [selector, delta] of [
 async function openDownload(item) {
   const data = await api("/download-locations");
   const select = $("#download-form").location_id;
+  const picker = $("#download-location-picker");
   select.replaceChildren();
+  picker.replaceChildren();
+  const useCards = data.items.length <= 6;
+  select.hidden = useCards;
+  picker.hidden = !useCards;
   for (const location of data.items) {
     const option = element("option", `${location.name} — ${location.path}`);
     option.value = location.id;
     option.selected = location.is_default;
     select.append(option);
+    if (useCards) {
+      const card = element("button", undefined, "location-card");
+      card.type = "button";
+      card.setAttribute("role", "radio");
+      card.setAttribute("aria-checked", String(location.is_default));
+      card.dataset.locationId = location.id;
+      const head = element("span", undefined, "location-card-head");
+      head.append(element("span", location.name));
+      if (location.is_default)
+        head.append(element("span", "默认", "badge promo-free"));
+      card.append(head, element("span", location.path, "location-card-path num"));
+      card.addEventListener("click", () => {
+        select.value = location.id;
+        picker.querySelectorAll(".location-card").forEach((node) => {
+          node.setAttribute(
+            "aria-checked",
+            String(node.dataset.locationId === location.id),
+          );
+        });
+      });
+      picker.append(card);
+    }
   }
   selection = { id: item.id, key: uniqueId() };
   $("#download-title").textContent = item.title;
-  $("#download-summary").textContent =
-    `${size(item.size_bytes)} · ${item.promotion.type === "free" ? "免费" : item.promotion.type === "discount" ? `${item.promotion.download_factor * 100}% 计费` : "优惠请以站点当前状态为准"} · ${item.seeders} 人做种`;
+  const summary = $("#download-summary");
+  summary.replaceChildren(element("span", size(item.size_bytes), "num"));
+  const promoChips = promoCell(item.promotion).querySelector(".promo-chips");
+  if (promoChips) summary.append(promoChips);
+  summary.append(swarm(item));
   $("#download-form button[type=submit]").textContent = "添加到 qBittorrent";
   $("#download-form").start_paused.checked = false;
   $("#download-dialog").showModal();
@@ -796,7 +1022,7 @@ formAction("#download-form", async (form) => {
   submit.textContent = "正在提交…";
   let result;
   const controls = [
-    ...form.querySelectorAll("select, input, #cancel-download"),
+    ...form.querySelectorAll("select, input, .location-card, #cancel-download"),
   ];
   controls.forEach((node) => {
     node.disabled = true;
@@ -1003,6 +1229,77 @@ $("#job-filters").addEventListener("click", (event) => {
   const target = event.target.closest("[data-job-filter]");
   if (target) filterJobs(target.dataset.jobFilter);
 });
+$("#metric-attention-card").addEventListener("click", () => {
+  const hasAttention = $("#metric-attention-card").classList.contains(
+    "has-attention",
+  );
+  filterJobs(hasAttention && jobsFilter !== "attention" ? "attention" : "all");
+});
+function renderJobsSkeleton() {
+  const rows = [];
+  for (let i = 0; i < 4; i++) {
+    const row = element("tr", undefined, "skeleton-row");
+    for (let c = 0; c < 5; c++) {
+      const td = element("td");
+      td.append(
+        element("span", undefined, c === 0 ? "skeleton-line lg" : "skeleton-line sm"),
+      );
+      if (c === 0 || c === 3)
+        td.append(element("span", undefined, "skeleton-line md"));
+      row.append(td);
+    }
+    rows.push(row);
+  }
+  $("#jobs").replaceChildren(...rows);
+}
+function updateTelemetry(items, counts) {
+  let totalDl = 0;
+  let totalUl = 0;
+  let remainingBytes = 0;
+  let downloadingCount = 0;
+  let seedingCount = 0;
+  for (const job of items) {
+    const live = job.download_status;
+    if (!live) continue;
+    if (Number.isFinite(live.dlspeed) && live.dlspeed > 0) {
+      totalDl += live.dlspeed;
+      downloadingCount++;
+    }
+    if (Number.isFinite(live.upspeed) && live.upspeed > 0) {
+      totalUl += live.upspeed;
+      seedingCount++;
+    }
+    if (
+      jobGroup(job) === "active" &&
+      Number.isFinite(live.amount_left) &&
+      live.amount_left > 0
+    ) {
+      remainingBytes += live.amount_left;
+    }
+  }
+  $("#metric-dl").textContent = size(totalDl) + "/s";
+  $("#metric-dl-sub").textContent = downloadingCount
+    ? `${downloadingCount} 个任务下载中`
+    : "当前无下载流量";
+  $("#metric-dl-card").classList.toggle("is-active", totalDl > 0);
+  $("#metric-ul").textContent = size(totalUl) + "/s";
+  $("#metric-ul-sub").textContent = seedingCount
+    ? `${seedingCount} 个任务上传中`
+    : "当前无上传流量";
+  $("#metric-ul-card").classList.toggle("is-active", totalUl > 0);
+  $("#metric-active").textContent = String(counts.active);
+  $("#metric-remaining").textContent = counts.active
+    ? `剩余 ${size(remainingBytes)}`
+    : `已完成 ${counts.completed} 项`;
+  $("#metric-attention").textContent = String(counts.attention);
+  $("#metric-attention-sub").textContent = counts.attention
+    ? "点击立即筛选排查"
+    : "全部状态正常";
+  $("#metric-attention-card").classList.toggle(
+    "has-attention",
+    counts.attention > 0,
+  );
+}
 $("#jobs-clear-filter").addEventListener("click", () => filterJobs("all"));
 for (const [id, delta] of [
   ["#jobs-prev", -1],
@@ -1031,6 +1328,7 @@ for (const [id, delta] of [
 async function fetchJobs() {
   const generation = sessionGeneration;
   const refresh = $("#jobs-refresh-state");
+  if (lastJobsUpdate === null && !jobsData.items.length) renderJobsSkeleton();
   try {
     let data = await api(
       `/downloads?limit=${JOB_BATCH_SIZE}&offset=${jobsOffset}&include_live=true`,
@@ -1066,6 +1364,7 @@ async function fetchJobs() {
     }
     return true;
   } catch (err) {
+    if (lastJobsUpdate === null) $("#jobs").replaceChildren();
     refresh.classList.add("error-text");
     refresh.textContent = `刷新失败：${err.message}。${lastJobsUpdate ? `当前为 ${lastJobsUpdate} 的结果。` : "尚无可显示的结果。"}点击“刷新”重试。`;
     return false;
@@ -1083,6 +1382,7 @@ function renderJobs() {
     completed: 0,
   };
   for (const job of data.items) counts[jobGroup(job)]++;
+  updateTelemetry(data.items, counts);
   for (const node of document.querySelectorAll("[data-job-filter]")) {
     node.setAttribute(
       "aria-pressed",
@@ -1240,15 +1540,42 @@ function drawerHeader() {
   header.append(title, close);
   return header;
 }
+function copyMiniButton(value, label) {
+  const btn = element("button", undefined, "quiet copy-mini");
+  btn.type = "button";
+  btn.setAttribute("aria-label", `复制${label}`);
+  btn.title = `复制${label}`;
+  btn.append(createIcon("copy"));
+  let resetTimer;
+  btn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      btn.classList.add("is-copied");
+      btn.replaceChildren(createIcon("check"));
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        btn.classList.remove("is-copied");
+        btn.replaceChildren(createIcon("copy"));
+      }, 1600);
+      notice(`已复制${label}`);
+    } catch {
+      notice(`浏览器不支持自动复制，请手动复制${label}`, true);
+    }
+  });
+  return btn;
+}
 async function openJobDetail(id, focus = true) {
   const version = ++drawerRequest;
   drawerReturnFocus = id;
   selectedJobId = id;
   const box = $("#job-detail");
-  box.replaceChildren(
-    drawerHeader(),
-    element("p", "正在查询任务详情…", "muted"),
+  const skel = element("div");
+  skel.append(
+    element("span", undefined, "skeleton-line lg"),
+    element("span", undefined, "skeleton-line md"),
+    element("span", undefined, "skeleton-line md"),
   );
+  box.replaceChildren(drawerHeader(), skel);
   box.hidden = false;
   box.setAttribute("aria-busy", "true");
   syncDrawerLayout();
@@ -1280,6 +1607,11 @@ function renderJobDetail(job, { preserveOpenDetails = false } = {}) {
   const wasDetailsOpen =
     preserveOpenDetails && Boolean(box.querySelector("details")?.open);
   const prevScrollTop = preserveOpenDetails ? box.scrollTop : 0;
+  const idRow = element("div", undefined, "drawer-id-row");
+  idRow.append(
+    element("p", "提交 ID " + job.id, "muted num"),
+    copyMiniButton(job.id, "提交 ID"),
+  );
   box.replaceChildren(
     drawerHeader(),
     element(
@@ -1287,7 +1619,7 @@ function renderJobDetail(job, { preserveOpenDetails = false } = {}) {
       job.download_status?.name || job.torrent_id,
       "drawer-resource",
     ),
-    element("p", "提交 ID " + job.id, "muted"),
+    idRow,
   );
   const needsAttention = jobGroup(job) === "attention";
   if (needsAttention) {
@@ -1351,16 +1683,27 @@ function renderJobDetail(job, { preserveOpenDetails = false } = {}) {
       }),
     );
   const facts = element("dl", undefined, "job-facts");
-  for (const [label, value] of [
-    ["提交状态", statusNames[job.submission_status]],
-    ["请求目录", job.save_path],
-    ["实际目录", currentSavePath(job) || "尚未获取"],
-    ["初始状态", job.start_paused ? "添加后暂停" : "添加后开始"],
-    ["提交时间", date(job.created_at)],
-    ["记录更新", date(job.updated_at)],
-    ["详情查询", new Date().toLocaleString()],
-  ])
-    facts.append(element("dt", label), element("dd", value));
+  const actualPath = currentSavePath(job);
+  const factRows = [
+    ["提交状态", statusNames[job.submission_status], null],
+    ...(job.info_hash ? [["Info Hash", job.info_hash, job.info_hash]] : []),
+    ["请求目录", job.save_path, job.save_path],
+    ["实际目录", actualPath || "尚未获取", actualPath || null],
+    ["初始状态", job.start_paused ? "添加后暂停" : "添加后开始", null],
+    ["提交时间", date(job.created_at), null],
+    ["记录更新", date(job.updated_at), null],
+    ["详情查询", new Date().toLocaleString(), null],
+  ];
+  for (const [label, value, copyValue] of factRows) {
+    facts.append(element("dt", label));
+    if (copyValue) {
+      const dd = element("dd", undefined, "fact-copyable");
+      dd.append(element("span", value, "num"), copyMiniButton(copyValue, label));
+      facts.append(dd);
+    } else {
+      facts.append(element("dd", value));
+    }
+  }
   box.append(facts);
   if (job.download_status) {
     box.append(element("h3", "实际下载状态"));
@@ -1550,6 +1893,7 @@ async function loadSettings() {
   const form = $("#settings-form");
   form.hidden = true;
   $("#locations-form").hidden = true;
+  $("#settings-skeleton").hidden = false;
   try {
     const data = await api("/admin/settings");
     for (const key of [
@@ -1584,6 +1928,7 @@ async function loadSettings() {
     updateDirty();
     updateLocationsDirty();
   } finally {
+    $("#settings-skeleton").hidden = true;
     form.hidden = false;
     $("#locations-form").hidden = false;
   }
