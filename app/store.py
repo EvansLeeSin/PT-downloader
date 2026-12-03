@@ -196,6 +196,25 @@ class Store:
         with self.connect(write=True) as con:
             con.execute("UPDATE tokens SET revoked=1 WHERE id=?", (token_id,))
 
+    def update_token_scopes(self, token_id: str, scopes: list[str]) -> dict:
+        unique_scopes = list(dict.fromkeys(scopes))
+        with self.connect(write=True) as con:
+            row = con.execute(
+                "SELECT id,name,scopes,created_at,expires_at,revoked FROM tokens WHERE id=? AND kind='api'",
+                (token_id,),
+            ).fetchone()
+            if not row:
+                raise AppError("TOKEN_NOT_FOUND", "访问令牌不存在", 404)
+            if row["revoked"]:
+                raise AppError("TOKEN_REVOKED", "已撤销的令牌不能修改权限", 409)
+            if row["expires_at"] <= time.time():
+                raise AppError("TOKEN_EXPIRED", "已过期的令牌不能修改权限", 409)
+            con.execute(
+                "UPDATE tokens SET scopes=? WHERE id=?",
+                (json.dumps(unique_scopes), token_id),
+            )
+            return {**dict(row), "scopes": unique_scopes}
+
     def create_job(self, owner: str, key: str, request: DownloadCreate):
         digest = token_digest(request.model_dump_json())
         with self.connect(write=True) as con:

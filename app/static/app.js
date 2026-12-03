@@ -35,7 +35,7 @@ const scopeNames = {
   "search:read": "搜索资源",
   "downloads:read": "目录与状态查询",
   "downloads:create": "添加下载",
-  "downloads:delete": "删除提交记录",
+  "downloads:delete": "删除记录与文件",
 };
 const fieldLabels = {
   site_url: "M-Team 网页地址",
@@ -447,7 +447,7 @@ function formatValidationError(errorBody, status) {
   });
   return `${base}：${details.join("；")}`;
 }
-async function api(path, options = {}) {
+async function apiRequest(path, options = {}) {
   const response = await fetch("/api/v1" + path, {
     credentials: "same-origin",
     ...options,
@@ -472,7 +472,10 @@ async function api(path, options = {}) {
     if (response.status === 401) showLogin();
     throw new Error(formatValidationError(data?.error, response.status));
   }
-  return data;
+  return { data, headers: response.headers };
+}
+async function api(path, options = {}) {
+  return (await apiRequest(path, options)).data;
 }
 function showLogin() {
   sessionGeneration++;
@@ -490,7 +493,15 @@ function showLogin() {
     connectionTests[service] = null;
   renderServiceStatus();
   settingsSnapshot = locationsSnapshot = null;
-  if ($("#download-dialog").open) $("#download-dialog").close();
+  for (const id of [
+    "#download-dialog",
+    "#delete-job-dialog",
+    "#token-edit-dialog",
+  ]) {
+    if ($(id).open) $(id).close();
+  }
+  deletingJob = null;
+  editingToken = null;
   $("#new-token").textContent = "";
   tokenValue = "";
   $("#token-reveal").hidden = true;
@@ -1527,7 +1538,9 @@ document.addEventListener("keydown", (event) => {
     selectedJobId &&
     !mobileDrawer.matches &&
     !$("#download-dialog").open &&
-    !$("#confirm-dialog").open
+    !$("#confirm-dialog").open &&
+    !$("#delete-job-dialog").open &&
+    !$("#token-edit-dialog").open
   )
     closeJobDetail();
 });
@@ -1731,35 +1744,131 @@ function renderJobDetail(job, { preserveOpenDetails = false } = {}) {
   );
   const remove = button(
     "删除提交记录",
-    () => deleteJobRecord(job),
+    () => openDeleteJobDialog(job),
     "secondary danger drawer-delete",
   );
   remove.disabled = ["queued", "processing"].includes(job.submission_status);
   if (remove.disabled) remove.title = "排队或提交中的记录暂不能删除";
   box.append(
     remove,
-    element("p", "仅删除记录，不影响下载器任务或文件。", "muted"),
+    element(
+      "p",
+      "可选择仅清理记录，或联动删除 qBittorrent 任务与本地文件。",
+      "muted",
+    ),
   );
   if (preserveOpenDetails) box.scrollTop = prevScrollTop;
 }
-async function deleteJobRecord(job) {
-  const accepted = await confirmAction({
-    title: "删除提交记录",
-    message:
-      (job.submission_status === "uncertain"
-        ? "该任务结果待确认，请先核对下载器。\n"
-        : "") +
-      "仅删除本应用的提交记录，不会删除 qBittorrent 任务或文件。确定删除？",
-    confirmText: "删除记录",
-    danger: true,
+let deletingJob = null;
+function syncDeleteJobForm() {
+  const form = $("#delete-job-form");
+  const mode = form.elements.delete_mode.value;
+  const isFiles = mode === "files";
+  $("#delete-files-guard").hidden = !isFiles;
+  const submit = $("#delete-job-submit");
+  submit.textContent = isFiles ? "删除记录与本地文件" : "仅删除记录";
+  submit.disabled = isFiles && !$("#delete-files-ack").checked;
+}
+function openDeleteJobDialog(job) {
+  deletingJob = job;
+  const form = $("#delete-job-form");
+  const name = job.download_status?.name || job.torrent_id;
+  const path = currentSavePath(job) || job.save_path;
+  $("#delete-job-name").textContent = name;
+  $("#delete-job-path").textContent = `保存目录：${path}`;
+  $("#delete-files-target").textContent = `即将永久删除路径中的对应任务文件：${path}`;
+
+  const warning = $("#delete-job-warning");
+  warning.replaceChildren();
+  if (job.submission_status === "exists") {
+    warning.append(
+      element("strong", "强警告：该任务在提交前已存在于 qBittorrent"),
+      element(
+        "p",
+        "此记录匹配到下载器中原有的同 hash 任务（可能是此前手动添加或正在保种的资源）。若选择“同时删除任务与本地文件”，将永久移除原有任务及磁盘文件！",
+      ),
+    );
+    warning.hidden = false;
+  } else if (job.submission_status === "uncertain") {
+    warning.append(
+      element("strong", "该任务结果待确认"),
+      element(
+        "p",
+        "请先核对下载器状态。若选择“同时删除任务与本地文件”，qBittorrent 中匹配的同 hash 任务及文件将被永久删除。",
+      ),
+    );
+    warning.hidden = false;
+  } else {
+    warning.hidden = true;
+  }
+
+  const downloaderChanged = job.live_error?.code === "DOWNLOADER_CHANGED";
+  const hasTarget =
+    Boolean(job.info_hash) ||
+    Boolean(job.download_status) ||
+    job.submission_status === "uncertain";
+  const canDeleteFiles = hasTarget && !downloaderChanged;
+  const filesOption = $("#delete-files-option");
+  const filesRadio = form.querySelector('input[name="delete_mode"][value="files"]');
+  filesRadio.disabled = !canDeleteFiles;
+  filesOption.classList.toggle("is-disabled", !canDeleteFiles);
+  $("#delete-files-hint").textContent = downloaderChanged
+    ? "下载器地址已变更，无法联动删除原下载器中的任务与文件"
+    : !hasTarget
+      ? "该记录未关联下载器任务，仅支持删除应用提交记录"
+      : "从下载器移除对应种子任务，并永久删除本地已下载文件";
+
+  setRadio(form, "delete_mode", "record");
+  $("#delete-files-ack").checked = false;
+  syncDeleteJobForm();
+  $("#delete-job-dialog").showModal();
+  $("#cancel-delete-job").focus();
+}
+$("#delete-job-form").addEventListener("change", syncDeleteJobForm);
+$("#cancel-delete-job").addEventListener("click", () => {
+  deletingJob = null;
+  $("#delete-job-dialog").close();
+});
+formAction("#delete-job-form", async (form) => {
+  if (!deletingJob) return;
+  const job = deletingJob;
+  const deleteFiles = form.elements.delete_mode.value === "files";
+  if (deleteFiles && !$("#delete-files-ack").checked) return;
+  const controls = [
+    ...form.querySelectorAll("input:not(:disabled), #cancel-delete-job"),
+  ];
+  controls.forEach((node) => {
+    node.disabled = true;
   });
-  if (!accepted) return;
-  await api("/downloads/" + encodeURIComponent(job.id), { method: "DELETE" });
+  const preventClose = (event) => event.preventDefault();
+  $("#delete-job-dialog").addEventListener("cancel", preventClose);
+  let action = "skipped";
+  try {
+    const query = deleteFiles ? "?delete_files=true" : "";
+    const response = await apiRequest(
+      "/downloads/" + encodeURIComponent(job.id) + query,
+      { method: "DELETE" },
+    );
+    action = response.headers.get("X-Downloader-Action") || "skipped";
+  } finally {
+    controls.forEach((node) => {
+      node.disabled = false;
+    });
+    $("#delete-job-dialog").removeEventListener("cancel", preventClose);
+  }
+  deletingJob = null;
+  $("#delete-job-dialog").close();
   if (selectedJobId === job.id) closeJobDetail();
   if (jobsLoading) await jobsLoading;
   await loadJobs();
-  notice("提交记录已删除，下载器任务和文件不受影响");
-}
+  if (action === "deleted") {
+    notice("已删除提交记录，并从 qBittorrent 移除任务与本地文件");
+  } else if (action === "not_found") {
+    notice("qBittorrent 中未找到该任务，已清理应用提交记录");
+  } else {
+    notice("提交记录已删除，下载器任务和文件不受影响");
+  }
+});
 function serviceStatusLabel(test) {
   return !test
     ? "未测试"
@@ -2148,24 +2257,74 @@ async function loadTokens() {
       ),
     );
     row.append(info);
-    if (!item.revoked)
-      row.append(
-        button("撤销", async () => {
-          const accepted = await confirmAction({
-            title: "撤销 API 令牌",
-            message: `撤销“${item.name}”？使用该令牌的自动化将立即失去访问权限。`,
-            confirmText: "撤销令牌",
-            danger: true,
-          });
-          if (!accepted) return;
-          await api("/admin/tokens/" + item.id, { method: "DELETE" });
-          await loadTokens();
-          notice(`令牌“${item.name}”已撤销`);
-        }),
+    if (!item.revoked) {
+      const actions = element("div", undefined, "token-actions");
+      if (!expired) {
+        actions.append(
+          button("编辑权限", () => openTokenEditDialog(item), "secondary"),
+        );
+      }
+      actions.append(
+        button(
+          "撤销",
+          async () => {
+            const accepted = await confirmAction({
+              title: "撤销 API 令牌",
+              message: `撤销“${item.name}”？使用该令牌的自动化将立即失去访问权限。`,
+              confirmText: "撤销令牌",
+              danger: true,
+            });
+            if (!accepted) return;
+            await api("/admin/tokens/" + item.id, { method: "DELETE" });
+            await loadTokens();
+            notice(`令牌“${item.name}”已撤销`);
+          },
+          "secondary danger",
+        ),
       );
+      row.append(actions);
+    }
     $("#token-list").append(row);
   }
 }
+let editingToken = null;
+function openTokenEditDialog(item) {
+  editingToken = item;
+  const form = $("#token-edit-form");
+  $("#token-edit-meta").textContent = `${item.name} · 有效至 ${date(item.expires_at)}`;
+  $("#token-edit-error").hidden = true;
+  const current = new Set(item.scopes);
+  form.querySelectorAll('input[name="scopes"]').forEach((input) => {
+    input.checked = current.has(input.value);
+  });
+  $("#token-edit-dialog").showModal();
+  form.querySelector('input[name="scopes"]')?.focus();
+}
+$("#token-edit-form").addEventListener("change", () => {
+  const checked = new FormData($("#token-edit-form")).getAll("scopes").length;
+  $("#token-edit-error").hidden = checked > 0;
+});
+$("#cancel-token-edit").addEventListener("click", () => {
+  editingToken = null;
+  $("#token-edit-dialog").close();
+});
+formAction("#token-edit-form", async (form) => {
+  if (!editingToken) return;
+  const scopes = new FormData(form).getAll("scopes");
+  if (!scopes.length) {
+    $("#token-edit-error").hidden = false;
+    return;
+  }
+  const target = editingToken;
+  await api("/admin/tokens/" + encodeURIComponent(target.id), {
+    method: "PATCH",
+    body: JSON.stringify({ scopes }),
+  });
+  editingToken = null;
+  $("#token-edit-dialog").close();
+  await loadTokens();
+  notice(`已更新令牌“${target.name}”的权限`);
+});
 formAction("#token-form", async (form) => {
   const data = await api("/admin/tokens", {
     method: "POST",

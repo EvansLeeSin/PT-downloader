@@ -86,6 +86,9 @@ class SmokeQb:
         }
         return "Ok."
 
+    def delete(self, torrent_hash, delete_files=False):
+        self.tasks.pop(torrent_hash, None)
+
 
 main.site_client = service.site_client = lambda name, config: SmokeSite(config)
 main.QbClient = service.QbClient = SmokeQb

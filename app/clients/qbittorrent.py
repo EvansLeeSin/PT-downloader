@@ -12,7 +12,10 @@ class SingleSubmitClient(qbittorrentapi.Client):
     """
 
     def _request_manager(self, http_method, api_namespace, api_method, **kwargs):
-        if getattr(api_namespace, "value", api_namespace) == "torrents" and api_method == "add":
+        if getattr(api_namespace, "value", api_namespace) == "torrents" and api_method in (
+            "add",
+            "delete",
+        ):
             for field in (
                 "_retries",
                 "_retry_backoff_factor",
@@ -121,3 +124,13 @@ class QbClient:
             use_auto_torrent_management=False,
             tags=self.config.download_tag or None,
         )
+
+    def delete(self, torrent_hash: str, delete_files: bool = False):
+        try:
+            self.client.torrents_delete(delete_files=delete_files, torrent_hashes=torrent_hash)
+        except Exception as exc:
+            raise AppError(
+                "DOWNLOADER_DELETE_FAILED",
+                "无法从 qBittorrent 删除任务，请检查下载器连接和权限",
+                502,
+            ) from exc

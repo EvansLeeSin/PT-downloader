@@ -786,7 +786,7 @@
             >
           </div>
           <p class="muted">
-            令牌仅在创建时显示一次。它不能修改设置、管理其他令牌或删除下载文件。
+            令牌仅在创建时显示一次。它不能修改设置或管理其他令牌；授予删除权限后可清理记录并联动删除下载器任务与本地文件。有效令牌可随时修改权限。
           </p>
           <form id="token-form" class="token-form">
             <label
@@ -859,10 +859,10 @@
                   />
                   <span class="scope-card-body">
                     <span class="scope-card-head">
-                      <strong>删除提交记录</strong>
-                      <span class="badge scope-danger">删除</span>
+                      <strong>删除记录与文件</strong>
+                      <span class="badge scope-danger">高危</span>
                     </span>
-                    <span class="muted">仅清理应用记录，不删文件</span>
+                    <span class="muted">可删提交记录，并可联动删除 qB 任务及本地文件</span>
                   </span>
                 </label>
               </div>
@@ -939,6 +939,109 @@
           </button>
         </div>
       </div>
+    </dialog>
+    <dialog id="delete-job-dialog" aria-labelledby="delete-job-heading">
+      <form id="delete-job-form">
+        <h2 id="delete-job-heading">删除提交记录</h2>
+        <div class="download-preview">
+          <p id="delete-job-name"></p>
+          <p id="delete-job-path" class="muted num"></p>
+        </div>
+        <div id="delete-job-warning" class="job-warning" hidden></div>
+        <fieldset class="delete-mode-picker" aria-label="删除范围">
+          <legend class="visually-hidden">选择删除范围</legend>
+          <label class="mode-card">
+            <input type="radio" name="delete_mode" value="record" checked />
+            <span class="mode-card-body">
+              <strong>仅删除提交记录</strong>
+              <span class="muted">仅清理本应用记录，不影响 qBittorrent 任务或磁盘文件</span>
+            </span>
+          </label>
+          <label class="mode-card mode-card-danger" id="delete-files-option">
+            <input type="radio" name="delete_mode" value="files" />
+            <span class="mode-card-body">
+              <span class="scope-card-head">
+                <strong>同时删除 qBittorrent 任务与本地文件</strong>
+                <span class="badge scope-danger">不可恢复</span>
+              </span>
+              <span id="delete-files-hint" class="muted"
+                >从下载器移除对应种子任务，并永久删除本地已下载文件</span
+              >
+            </span>
+          </label>
+        </fieldset>
+        <div id="delete-files-guard" class="delete-files-guard" hidden>
+          <p id="delete-files-target" class="num"></p>
+          <label class="check">
+            <input type="checkbox" id="delete-files-ack" />
+            <span>我已确认永久删除本地文件，且了解此操作不可恢复</span>
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit" id="delete-job-submit" class="danger">
+            仅删除记录</button
+          ><button type="button" id="cancel-delete-job" class="secondary">
+            取消
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="token-edit-dialog" aria-labelledby="token-edit-heading">
+      <form id="token-edit-form">
+        <h2 id="token-edit-heading">编辑令牌权限</h2>
+        <p id="token-edit-meta" class="muted"></p>
+        <div class="scope-grid">
+          <label class="scope-card">
+            <input type="checkbox" name="scopes" value="search:read" />
+            <span class="scope-card-body">
+              <span class="scope-card-head">
+                <strong>搜索资源</strong>
+                <span class="badge scope-read">只读</span>
+              </span>
+              <span class="muted">检索站点资源与查看详情</span>
+            </span>
+          </label>
+          <label class="scope-card">
+            <input type="checkbox" name="scopes" value="downloads:read" />
+            <span class="scope-card-body">
+              <span class="scope-card-head">
+                <strong>目录与状态查询</strong>
+                <span class="badge scope-read">只读</span>
+              </span>
+              <span class="muted">查看保存目录与任务下载进度</span>
+            </span>
+          </label>
+          <label class="scope-card">
+            <input type="checkbox" name="scopes" value="downloads:create" />
+            <span class="scope-card-body">
+              <span class="scope-card-head">
+                <strong>添加下载</strong>
+                <span class="badge scope-write">写入</span>
+              </span>
+              <span class="muted">向 qBittorrent 提交新下载任务</span>
+            </span>
+          </label>
+          <label class="scope-card">
+            <input type="checkbox" name="scopes" value="downloads:delete" />
+            <span class="scope-card-body">
+              <span class="scope-card-head">
+                <strong>删除记录与文件</strong>
+                <span class="badge scope-danger">高危</span>
+              </span>
+              <span class="muted">可删提交记录，并可联动删除 qB 任务及本地文件</span>
+            </span>
+          </label>
+        </div>
+        <p id="token-edit-error" class="error-text" hidden>
+          请至少选择一项权限。
+        </p>
+        <div class="actions">
+          <button type="submit">保存权限</button
+          ><button type="button" id="cancel-token-edit" class="secondary">
+            取消
+          </button>
+        </div>
+      </form>
     </dialog>
   </body>
 </html>

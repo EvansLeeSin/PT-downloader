@@ -350,3 +350,51 @@ def test_trusted_origins_invalid(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="APP_TRUSTED_ORIGINS"):
         with TestClient(app):
             pass
+
+
+def test_edit_active_token_scopes_takes_effect_immediately(admin):
+    token = api_token(admin, ["search:read"])
+    headers = {"Authorization": "Bearer " + token["token"]}
+    assert admin.get("/api/v1/download-locations", headers=headers).status_code == 403
+    # Non-admin bearer token cannot edit tokens.
+    assert (
+        admin.patch(
+            "/api/v1/admin/tokens/" + token["id"],
+            json={"scopes": ["search:read", "downloads:read"]},
+            headers=headers,
+        ).status_code
+        == 403
+    )
+    # Admin grants downloads:read + downloads:delete (with deduplication).
+    updated = admin.patch(
+        "/api/v1/admin/tokens/" + token["id"],
+        json={"scopes": ["search:read", "downloads:read", "downloads:read", "downloads:delete"]},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["scopes"] == ["search:read", "downloads:read", "downloads:delete"]
+    assert admin.get("/api/v1/download-locations", headers=headers).status_code == 200
+    # Empty scopes rejected.
+    assert (
+        admin.patch("/api/v1/admin/tokens/" + token["id"], json={"scopes": []}).status_code == 422
+    )
+    # Missing token returns 404.
+    assert (
+        admin.patch("/api/v1/admin/tokens/missing-id", json={"scopes": ["search:read"]}).status_code
+        == 404
+    )
+    # Revoked token cannot be edited.
+    assert admin.delete("/api/v1/admin/tokens/" + token["id"]).status_code == 204
+    revoked_edit = admin.patch(
+        "/api/v1/admin/tokens/" + token["id"], json={"scopes": ["search:read"]}
+    )
+    assert revoked_edit.status_code == 409
+    assert revoked_edit.json()["error"]["code"] == "TOKEN_REVOKED"
+    # Expired token cannot be edited.
+    other = api_token(admin, ["search:read"])
+    with admin.app.state.store.connect(write=True) as con:
+        con.execute("UPDATE tokens SET expires_at=1 WHERE id=?", (other["id"],))
+    expired_edit = admin.patch(
+        "/api/v1/admin/tokens/" + other["id"], json={"scopes": ["downloads:read"]}
+    )
+    assert expired_edit.status_code == 409
+    assert expired_edit.json()["error"]["code"] == "TOKEN_EXPIRED"
